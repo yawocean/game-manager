@@ -109,9 +109,14 @@ class Harness:
         """Full access: save whatever is in the project, so workers start from it and nothing is lost."""
         with GIT[str(self.cfg.repo)]:
             if freedom.on() and git(self.cfg.repo, "status", "--porcelain"):
-                git(self.cfg.repo, "add", "-A")
-                git(self.cfg.repo, "commit", "-q", "-m", f"Yak: {why}")
-                self.say("committed your project")
+                try:
+                    git(self.cfg.repo, "add", "-A")
+                    git(self.cfg.repo, "commit", "-q", "-m", f"Yak: {why}")
+                    self.say("committed your project")
+                except RuntimeError as e:  # a file git cannot take must not stop the whole request
+                    improve.capture(self.cfg, "commit", "project", str(e))
+                    self.say(f"I could not save a commit ({str(e).strip().splitlines()[-1][:160]}), "
+                             "so workers start from your last one.")
 
     def turn(self, message):
         answer = self.lead(message)

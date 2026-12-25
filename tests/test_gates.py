@@ -116,3 +116,21 @@ def test_the_lead_keeps_answering_while_workers_run(tmp_path, monkeypatch):
     release.set()
     h.crews[0].join(20)
     assert not h.running() and "Done with docs: merged." in said
+
+
+def test_a_failed_auto_commit_does_not_stop_the_request(tmp_path, monkeypatch):
+    from gm import freedom, harness
+    from gm.demo import make_sandbox
+    repo = make_sandbox(tmp_path / "repo", None).repo
+    freedom.switch(True)
+    said = []
+    h = harness.Harness(repo, say=said.append)
+
+    def broken(at, *args, **kw):
+        if args[0] == "add":
+            raise RuntimeError("fatal: cannot add")
+        return git(at, *args, **kw)
+    (repo / "new.txt").write_text("x")
+    monkeypatch.setattr(harness, "git", broken)
+    h.commit("x")
+    assert any("could not save a commit" in s for s in said)

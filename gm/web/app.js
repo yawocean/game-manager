@@ -286,7 +286,7 @@ function sessionView(body) {
 function plain(text) {
   if (/^(  |committed your|running your pass|proving the|proof |\/|wiki lint: clean)/.test(text)) return '';
   if (/^(error|failed|cannot integrate|blocked by pass gates|not merged|could not merge|refused)/.test(text))
-    return 'That did not go through, so nothing changed in your project. Type /details if you want to see why.';
+    return 'That did not go through: ' + text.replace(/^(error|failed):\s*/, '').split('\n')[0].slice(0, 160) + '\nType /details for the rest.';
   if (/usage limit/.test(text)) return 'You have hit your subscription limit for now.';
   return text.replace(/\nChanged: .*/s, '');
 }
