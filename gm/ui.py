@@ -330,8 +330,10 @@ def handler(app):
                 if not self.allowed(q.get("t")):
                     return self.reply(403, {"error": "open the URL printed by `gm ui`"})
                 return self.reply(200, (WEB / "index.html").read_bytes(), TYPES[".html"])
-            if url.path == "/sfmono" and self.local():
-                font = next(iter(sorted((appstate.home() / "fonts").glob("sfmono.*"))), None)
+            if url.path in ("/sfmono", "/sfmono-medium", "/sfmono-semibold", "/sfmono-bold") and self.local():
+                fonts, face = appstate.home() / "fonts", url.path.partition("-")[2]
+                face = fonts / f"SFMono-{face.title()}.otf"  # only `yak font` fetches these; else Regular
+                font = face if face.is_file() else next(iter(sorted(fonts.glob("sfmono.*"))), None)
                 return self.reply(200, font.read_bytes(), "font/otf") if font else self.reply(204, b"", "font/otf")  # none added: not an error
             if url.path in ("/style.css", "/app.js", "/logo.svg", "/dashboard.js", "/dashboard.css",
                             "/yak.js", "/yak.webp", "/yak.json", "/loops.js", "/loops.css", "/code.js", "/code.css", "/picker.js",
