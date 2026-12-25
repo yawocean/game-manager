@@ -369,7 +369,7 @@ const Floor = {
     const a = this.open && [this.data.lead, ...this.data.agents].find(x => x.id === this.open), panel = this.panel;
     this.body.classList.toggle('has-panel', !!a);
     if (!a) { panel.hidden = true; if (this.open) { this.open = ''; } this.shown = ''; return; }
-    const sig = JSON.stringify([a.id, a.status, a.tool, a.target, a.says, a.asked, a.question, a.session, this.data.paused]);
+    const sig = JSON.stringify([a.id, a.status, a.tool, a.target, a.says, a.asked, a.question, a.session, this.data.paused, a.report, a.shots]);
     if (sig === this.shown) return;
     const same = this.shown && JSON.parse(this.shown)[0] === a.id, old = same ? panel.querySelector('textarea') : null, typed = old?.value || '', had = old && old === document.activeElement;
     this.shown = sig;
@@ -391,6 +391,12 @@ const Floor = {
       h('span', {class: 'fstate ' + a.status}, SAYS[a.status]),
       a.status === 'working' ? h('p', {class: 'fnow'}, a.tool ? [h('b', {}, a.tool), ' ', a.target, h('small', {}, a.station ? ` at the ${PLACE[a.station].toLowerCase()}` : '')] : 'Thinking at its desk.') : null,
       a.status === 'waiting' && a.question ? h('div', {class: 'fask'}, h('p', {}, a.question), h('div', {class: 'row'}, btn('Yes', answer('y'), {class: 'primary'}), btn('No', answer('n')))) : null,
+      a.report ? [h('h3', {}, 'Its report'), h('p', {class: 'fsays'}, a.report)] : null,
+      a.shots?.length ? [h('h3', {}, 'Screenshots it took'), ...a.shots.map(name => {
+        const img = h('img', {class: 'fshot', alt: name, title: 'Click to enlarge', onclick: () => img.classList.toggle('big')});
+        safe(async () => { img.src = (await get('/api/shot', {repo: this.repo, branch: a.branch, name})).src; })();
+        return img;
+      })] : null,
       a.says ? [h('h3', {}, worker ? 'Why' : 'Latest words'), h('p', {class: 'fsays'}, a.says)] : null, a.asked ? [h('h3', {}, worker ? 'Its brief' : 'You asked'), h('p', {class: 'fsays dim'}, a.asked)] : null,
       area, h('div', {class: 'row'}, send),
       h('div', {class: 'row facts'},

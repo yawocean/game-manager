@@ -1,5 +1,5 @@
 """The app: one chat with the Lead. The Lead proposes a plan; this Python executes it."""
-import collections, contextlib, json, re, shutil, sys, tempfile, threading, time
+import collections, contextlib, contextvars, json, re, shutil, sys, tempfile, threading, time
 from pathlib import Path
 
 from . import freedom, gates, setup, brain, claude, config, contracts, evidence, improve, incidents, merge, pool, scheduler
@@ -38,7 +38,8 @@ I am five"): three or four short sentences on what will be made or fixed, why it
 and how we will know it worked. No file names or jargon there. Then a blank line, then the full
 technical brief, with the detail a worker needs.
 Each task id is one plain word saying what it does (lowercase), such as visuals, combat or docs; never
-t1 or t2. Workers run in the background while you keep talking with the owner, so a new request can
+t1 or t2. Workers must never write under brain/: ask for notes in notes/, and the engine files them
+into the second brain (the graph the owner sees). Workers run in the background while you keep talking with the owner, so a new request can
 become new workers at once."""
 FIX_SCHEMA = obj(note=TEXT, resolutions={"type": "array", "items": obj(
     incident=TEXT, how={"type": "string", "enum": ["lint", "regression", "refactor", "defer"]},
@@ -141,7 +142,8 @@ class Harness:
         if not (self.auto or freedom.on()) and self.ask("Run this plan? [y/N] ").strip().lower() != "y":
             return None
         if self.background and freedom.on():  # nothing will be asked, so the chat need not wait
-            worker = threading.Thread(target=self.finish, args=(answer, tasks), daemon=True)
+            here = contextvars.copy_context()  # keeps this session's brain in the new thread
+            worker = threading.Thread(target=here.run, args=(self.finish, answer, tasks), daemon=True)
             self.crews = [t for t in self.crews if t.is_alive()] + [worker]
             worker.start()
             self.say("They have started. Keep talking to me while they work.")
@@ -161,7 +163,8 @@ class Harness:
         try:
             outcome = self.execute(answer["job"], answer["recipe"], tasks)
             self.record(answer, tasks, outcome)
-            self.say(f"Done with {', '.join(t.id for t in tasks)}: {outcome}.")
+            self.say(f"Done with {', '.join(t.id for t in tasks)}: {outcome}. "
+                     "Click a worker on the Floor to read its report and see its screenshots.")
         except claude.UsageLimit as e:
             self.say(f"subscription usage limit reached, stopping here: {e}")
         except Exception as e:

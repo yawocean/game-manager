@@ -145,6 +145,15 @@ def record_job(repo, job, recipe, tasks, outcome):
             if name not in pages(repo):
                 write_page(repo, "entities", name, Path(artifact).name, f"Asset file `{artifact}`.")
             assets.append(name)
+    # notes workers wrote (and that landed) become pages: the engine files them, workers cannot
+    for t in tasks if outcome == "merged" else ():
+        for artifact in t.artifacts:
+            note = Path(repo) / artifact
+            if artifact.startswith("notes/") and artifact.endswith(".md") and note.is_file():
+                lines = note.read_text(errors="replace").strip().splitlines()
+                title = lines[0].lstrip("# ") if lines else note.stem
+                assets.append(write_page(repo, "sources", slug(f"{job}-{note.stem}"), title,
+                                         f"Notes from the {t.id} worker (`{artifact}`).", "\n".join(lines[1:])))
     body = "\n".join([f"- [{t.id}] {t.brief}" for t in tasks] + [""] +
                      [f"- [[{a}]]" for a in sorted(set(assets))])
     write_page(repo, "jobs", slug(job), f"Job {job}", f"{outcome}, proven by recipe {recipe}.", body)

@@ -3,7 +3,7 @@ chats and workers. Read-only, no model calls; everything shown comes from sessio
 the scheduler and what workers logged."""
 import json, os, re, time
 
-from . import config, scheduler
+from . import config, reports, scheduler
 from .util import read_json
 
 ACTIVE = ("queued", "granted", "running")
@@ -93,9 +93,11 @@ def workers(cfg, snap, store, now):
             state = job["state"] if job else "planned"
             log = events.get(key, [])
             since = log[-1][1]["t"] if log else 0
-            if state == "stopped" or not (live if state == "planned" else state in ACTIVE or now - since < LEAVES):
-                continue  # one the owner fired leaves at once
             branch = f"gm/{key}"
+            report, pictures = reports.text(cfg, branch), reports.shots(cfg, branch)
+            stays = RECENT if report else LEAVES  # one with something to show waits a day to be read
+            if state == "stopped" or not (live if state == "planned" else state in ACTIVE or now - since < stays):
+                continue  # one the owner fired leaves at once
             last = last_event(cfg.state / "guests" / path.stem / t["id"] / "artifacts" / "events.jsonl") if state == "running" else {}
             games = [p.split("/")[1] for p in t.get("owned_paths", []) if p.startswith("assets/") and p.count("/") > 1]
             why = next((e["why"] for _, e in reversed(log) if e.get("why") not in (None, "exit")), "")
@@ -103,8 +105,8 @@ def workers(cfg, snap, store, now):
             out.append({"id": me, "kind": "worker", "name": t["id"], "role": t.get("role") or "worker", "room": games[0] if games else WORKSHOP,
                         "status": {"running": "working", "done": "done"}.get(state, "queued" if state in ("planned", "queued", "granted") else "error"),
                         "tool": str(last.get("tool", "")), "target": words(str(last.get("target", "")), 90), "says": words(why),
-                        "asked": words(t.get("brief", ""), 400), "question": "", "session": owner.get(branch, "")[2:], "branch": branch,
-                        "updated": max(since, last.get("t", 0)), "state": state})
+                        "asked": words(t.get("brief", "").strip().split("\n\n")[0], 600), "question": "", "session": owner.get(branch, "")[2:], "branch": branch,
+                        "updated": max(since, last.get("t", 0)), "state": state, "report": report, "shots": pictures})
             for i, e in log:  # the brief goes out with the desk, the result comes back
                 if now - e["t"] < MAIL and e["kind"] in ("granted", "done", "failed"):
                     pair = ("boss", me) if e["kind"] == "granted" else (me, "boss")

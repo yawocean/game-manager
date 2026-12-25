@@ -26,12 +26,16 @@ def main():
     wanted = brief.get("pass_gates") or []
     if wanted:
         prompt += "\nYour work is rejected unless all of these pass. Run them and fix what fails:\n" + "\n".join(wanted)
+    prompt += ("\nWhen done, save screenshots of what you made (the game view, a render, the page) as "
+               "../artifacts/shot-1.png, shot-2.png. If you cannot take one, say so; never draw or fake one. "
+               "Then reply with a short plain-words report: what you did, how you checked it, what is left.")
     web = ("WebSearch", "WebFetch") if brief["role"] == "researcher" else ()
     r = claude.run(prompt, cwd=".", model=role["id"], effort=role["effort"], system=SYSTEM,
                    tools=("Read", "Write", "Edit", "Glob", "Grep", "Bash", *web),
                    allowed=("Read", "Glob", "Grep", *web, f"Bash({prefix}:*)", "Bash(rm -r scratch:*)", *(f"Bash({c})" for c in wanted)),
                    on_event=progress, skills=True, connect=True,  # gates judge the files; live app edits are outside them
                    ledger=cfg.state / "usage.jsonl", role=brief["role"])
+    Path(os.environ["GM_ARTIFACTS"], "report.md").write_text(r.text or r.error, encoding="utf-8")
     print(r.text or r.error)
     return 0 if r.ok else 1
 

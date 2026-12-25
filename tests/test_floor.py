@@ -155,3 +155,20 @@ def test_the_floor_draws_and_its_panel_works(app):
         assert problems == []
         browser.close()
     server.shutdown()
+
+
+def test_a_finished_worker_keeps_its_report_and_pictures(app):
+    import pytest
+    from gm import reports
+    job(app, "j-1", {"visuals": ("done", 0)})
+    cfg = config.load(app.store.repo())
+    home = reports.folder(cfg, "gm/j-1/visuals")
+    home.mkdir(parents=True, exist_ok=True)
+    (home / "report.md").write_text("I made it pretty.")
+    (home / "shot-1.png").write_bytes(b"png")
+    worker = look(app)[1]["visuals"]
+    assert worker["report"] == "I made it pretty." and worker["shots"] == ["shot-1.png"]
+    assert app.get("/api/shot", {"branch": "gm/j-1/visuals", "name": "shot-1.png"})["src"].startswith("data:image/png")
+    for branch, name in (("gm/j-1/visuals", "../report.md"), ("gm/../x", "shot-1.png")):
+        with pytest.raises(ValueError):
+            app.get("/api/shot", {"branch": branch, "name": name})

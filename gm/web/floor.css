@@ -39,3 +39,5 @@
 .fpanel .row{padding:0;flex-wrap:wrap}.fpanel .fask .row{padding-top:9px}.fpanel textarea{resize:vertical;min-height:62px;flex:none}
 .fpanel .facts{border-top:1px solid var(--line);padding-top:9px;margin-top:auto}
 @media(max-width:760px){.has-panel .frooms{display:none}.has-panel .fzoom{display:none}.fhud{max-width:none;right:14px}.fzoom{top:52px}}
+.fshot{width:100%;flex:none;border-radius:10px;border:1px solid var(--line);cursor:zoom-in}
+.fshot.big{position:fixed;inset:4vh 4vw;width:92vw;height:92vh;object-fit:contain;background:rgba(10,6,18,.94);z-index:50;cursor:zoom-out}

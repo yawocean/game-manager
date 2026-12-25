@@ -115,7 +115,7 @@ def test_the_lead_keeps_answering_while_workers_run(tmp_path, monkeypatch):
     assert h.turn("document it") == "started" and h.running()
     release.set()
     h.crews[0].join(20)
-    assert not h.running() and "Done with docs: merged." in said
+    assert not h.running() and any(s.startswith("Done with docs: merged.") for s in said)
 
 
 def test_a_failed_auto_commit_does_not_stop_the_request(tmp_path, monkeypatch):
@@ -134,3 +134,19 @@ def test_a_failed_auto_commit_does_not_stop_the_request(tmp_path, monkeypatch):
     monkeypatch.setattr(harness, "git", broken)
     h.commit("x")
     assert any("could not save a commit" in s for s in said)
+
+
+def test_worker_notes_show_up_in_this_sessions_brain_graph(tmp_path):
+    from types import SimpleNamespace
+    from gm import brain, setup
+    repo = tmp_path / "game"
+    setup.init(repo)
+    brain.create(repo, "Pony")
+    (repo / "notes").mkdir()
+    (repo / "notes" / "docs.md").write_text("# How riding works\nSeats and speed.")
+    task = SimpleNamespace(id="docs", brief="write it down", artifacts=("notes/docs.md",))
+    with brain.use("pony"):
+        brain.record_job(repo, "j-1", "export_prop", [task], "merged")
+        found = brain.graph(repo)
+    assert {n["title"] for n in found["nodes"]} >= {"How riding works", "Job j-1"} and found["edges"]
+    assert "Job j-1" not in {n["title"] for n in brain.graph(repo)["nodes"]}  # not the main brain

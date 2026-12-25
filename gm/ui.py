@@ -4,7 +4,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from . import freedom, models, mcp, brain, claude, config, dashboard, floor, improve, loops, merge, picker, scheduler, scripts, side, skills
+from . import reports, freedom, models, mcp, brain, claude, config, dashboard, floor, improve, loops, merge, picker, scheduler, scripts, side, skills
 from . import appstate
 from .appstate import Schedules, Store
 from .browser import Browser, normalize
@@ -160,6 +160,8 @@ class App:
             return {"loops": loops.load(repo())}
         if path == "/api/dashboard":
             return dashboard.build(self.store, self.schedules, repo())
+        if path == "/api/shot":
+            return reports.picture(cfg(), q.get("branch", ""), q.get("name", ""))
         if path == "/api/floor":
             return floor.build(self.store, repo())
         if path == "/api/state":
