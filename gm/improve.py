@@ -203,7 +203,11 @@ def hook(cfg, which, payload: dict):
         if payload.get("is_interrupt") or (tool == "Bash" and not KEY_COMMAND.search(cmd)):
             return 0, ""
         name = args.get("skill") or (KEY_COMMAND.search(cmd) or [tool])[0]
-        capture(cfg, tool.lower(), name, f"{redact(cmd)[:200]}\n{payload.get('error', '')}")
+        error = str(payload.get("error", ""))
+        if (name == "pytest" and re.search(r"\b\d+ passed\b", error)
+                and not re.search(r"\b\d+ (failed|errors?)\b", error)):
+            name = "step-after-pytest"  # the tests passed; something later in the command broke
+        capture(cfg, tool.lower(), name, f"{redact(cmd)[:200]}\n{error}")
         return 0, ""
     pending = open_incidents(cfg)
     if not pending or payload.get("stop_hook_active"):  # block once, never loop

@@ -1,0 +1,1 @@
+{"failed": "bash pytest succeeds", "how": "regression", "incident": "6b1825c653", "ref": "tests/test_hook_label.py", "symptom": "ModuleNotFoundError: No module named 'playwright'"}
