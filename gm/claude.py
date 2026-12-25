@@ -1,0 +1,117 @@
+"""Run one headless Claude Code turn on the owner's subscription login.
+
+API key variables are removed, so a stray key can never silently switch billing to the API."""
+import json, os, subprocess, time
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from . import models
+
+API_KEY_VARS = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")
+
+
+class UsageLimit(RuntimeError):
+    """Subscription limit reached. Not a workflow failure; never retried automatically."""
+
+
+@dataclass
+class Result:
+    ok: bool = False
+    text: str = ""
+    data: dict | None = None
+    session_id: str = ""
+    served: str = ""
+    error: str = ""
+    usage: dict = field(default_factory=dict)
+    cost_usd: float = 0.0     # CLI's estimate; a subscription is not billed per call
+    seconds: float = 0.0
+
+
+def binary():
+    return os.environ.get("GM_CLAUDE_BIN", "claude")
+
+
+def run(prompt, *, cwd, model, effort, tools=(), allowed=(), schema=None, resume=None, system=None,
+        on_event=None, ledger=None, role="", verify_model=True, timeout=1800):
+    if not models.calls_enabled():
+        raise models.ModelCallsDisabled("model calls are disabled")
+    argv = [binary(), "-p", "--output-format", "stream-json", "--verbose",
+            "--model", model, "--effort", effort,
+            "--setting-sources", "", "--strict-mcp-config",   # no inherited hooks or connectors
+            "--tools", ",".join(tools)]
+    if allowed:
+        argv += ["--allowedTools", ",".join(allowed), "--permission-mode", "acceptEdits"]
+    if schema:
+        argv += ["--json-schema", json.dumps(schema)]
+    if resume:
+        argv += ["--resume", resume]
+    if system:
+        argv += ["--append-system-prompt", system]
+    env = {k: v for k, v in os.environ.items() if k not in API_KEY_VARS}
+    out, t0 = Result(), time.time()
+    proc = subprocess.Popen(argv, cwd=cwd, env=env, text=True, stdin=subprocess.PIPE,
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    import threading
+    killer = threading.Timer(timeout, proc.kill)
+    killer.start()
+    limited, noise = False, []
+    try:
+        proc.stdin.write(prompt)
+        proc.stdin.close()
+        for line in proc.stdout:
+            try:
+                e = json.loads(line)
+            except ValueError:
+                noise.append(line.strip())
+                continue
+            kind = e.get("type")
+            if kind == "system" and e.get("subtype") == "init":
+                out.served = e.get("model", "")
+                out.session_id = e.get("session_id", "")
+                if verify_model and out.served.split("[")[0] != model:
+                    proc.kill()
+                    out.error = f"asked for {model}, CLI would serve {out.served}: not substituting"
+                    break
+            elif kind == "rate_limit_event":
+                limited = (e.get("rate_limit_info") or {}).get("status") == "rejected"
+            elif kind == "assistant" and on_event:
+                for block in e.get("message", {}).get("content", []):
+                    if block.get("type") == "tool_use":
+                        on_event("tool", block["name"], block.get("input", {}))
+            elif kind == "result":
+                out.ok = not e.get("is_error") and e.get("subtype") == "success"
+                out.text, out.data = e.get("result") or "", e.get("structured_output")
+                out.session_id = e.get("session_id", out.session_id)
+                out.usage, out.cost_usd = e.get("usage") or {}, e.get("total_cost_usd") or 0.0
+                if not out.ok:
+                    out.error = out.text or e.get("subtype", "error")
+        proc.wait()
+    finally:
+        killer.cancel()
+        if proc.poll() is None:
+            proc.kill()
+    out.seconds = time.time() - t0
+    if not out.ok and not out.error:
+        out.error = f"claude exit {proc.returncode}: " + " ".join(noise)[-400:]
+    if ledger:
+        with open(ledger, "a") as f:
+            f.write(json.dumps({"t": t0, "role": role, "model": out.served, "ok": out.ok,
+                                "seconds": round(out.seconds, 1), "cost_usd_estimate": out.cost_usd,
+                                **{k: out.usage.get(k, 0) for k in
+                                   ("input_tokens", "output_tokens", "cache_read_input_tokens")}}) + "\n")
+    if not out.ok and (limited or "usage limit" in out.error.lower()):
+        raise UsageLimit(out.error)
+    return out
+
+
+def usage(state):
+    path, total = Path(state) / "usage.jsonl", {}
+    for line in path.read_text().splitlines() if path.exists() else []:
+        r = json.loads(line)
+        t = total.setdefault(r["role"], {"calls": 0, "input_tokens": 0, "output_tokens": 0,
+                                         "cache_read_input_tokens": 0, "cost_usd_estimate": 0.0})
+        t["calls"] += 1
+        for k in t:
+            if k != "calls":
+                t[k] = round(t[k] + r.get(k, 0), 4)
+    return total

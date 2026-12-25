@@ -2,7 +2,7 @@
 
 State is one locked JSON file, so it survives restarts. CPU/RAM/VRAM are *admission*
 reservations; this module does not cgroup-limit what an admitted process actually uses."""
-import os, signal, time
+import os, signal, subprocess, time
 from pathlib import Path
 
 from .util import locked, read_json, write_json
@@ -10,8 +10,26 @@ from .util import locked, read_json, write_json
 KINDS = ("cpu", "ram_mb", "vram_mb")
 
 
+def group_stats_ps(pgid):
+    """Same facts from `ps`, for systems without /proc (macOS)."""
+    out = subprocess.run(["ps", "-A", "-o", "pid=,pgid=,state=,time="],
+                         capture_output=True, text=True, check=True).stdout
+    pids, ticks = [], 0
+    for line in out.splitlines():
+        pid, group, state, cpu = line.split(None, 3)
+        if int(group) == pgid and not state.startswith("Z"):
+            pids.append(int(pid))
+            seconds = 0.0
+            for part in cpu.strip().replace("-", ":").split(":"):
+                seconds = seconds * 60 + float(part)
+            ticks += int(seconds * 100)
+    return pids, ticks
+
+
 def group_stats(pgid):
     """(live pids, cpu ticks) of a process group, from /proc. Zombies don't count."""
+    if not Path("/proc/self/stat").exists():
+        return group_stats_ps(pgid)
     pids, ticks = [], 0
     for d in Path("/proc").iterdir():
         if not d.name.isdigit():

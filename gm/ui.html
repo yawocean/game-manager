@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>gm</title>
+<style>
+*{box-sizing:border-box}body{margin:0;height:100vh;display:flex;font:14px system-ui;background:#15161a;color:#e4e4e7}
+#chat{width:42%;display:flex;flex-direction:column;border-right:1px solid #2c2e35}
+#log{flex:1;overflow:auto;padding:12px}#log div{white-space:pre-wrap;margin:0 0 8px;overflow-wrap:anywhere}
+.you{color:#7cc4ff}.ask{color:#ffd479;font-weight:600}
+form{display:flex;gap:6px;padding:8px;border-top:1px solid #2c2e35}
+input{flex:1;background:#1e2026;color:inherit;border:1px solid #3a3d46;border-radius:6px;padding:8px}
+button{background:#2d6cdf;color:#fff;border:0;border-radius:6px;padding:8px 12px;cursor:pointer}
+#right{flex:1;display:flex;flex-direction:column;min-width:0}
+#bar{padding:8px 12px;border-bottom:1px solid #2c2e35;color:#a1a1aa}
+canvas{flex:1;width:100%;min-height:0;cursor:grab}
+#page{max-height:35%;overflow:auto;white-space:pre-wrap;padding:12px;margin:0;border-top:1px solid #2c2e35}
+@media(max-width:700px){body{flex-direction:column}#chat{width:100%;height:50%}}
+</style>
+<div id="chat"><div id="log"></div>
+<form id="f"><input id="i" autocomplete="off" placeholder="Tell the Lead… (/help)"><button>Send</button></form></div>
+<div id="right"><div id="bar">loading…</div><canvas id="c"></canvas><pre id="page">Click a node to read its page.</pre></div>
+<script>
+const token = new URLSearchParams(location.search).get('t');
+const $ = id => document.getElementById(id);
+const api = (p, o = {}) => fetch(p, {...o, headers: {'X-Token': token}}).then(r => r.json());
+const send = text => api('/api/send', {method: 'POST', body: JSON.stringify({text})});
+$('f').onsubmit = e => { e.preventDefault(); if ($('i').value.trim()) send($('i').value); $('i').value = ''; };
+let seen = 0, busy = false;
+async function poll() {
+  for (const e of await api('/api/events?since=' + seen)) {
+    seen++;
+    if (e.kind === 'busy') { busy = e.text === '1'; continue; }
+    const d = document.createElement('div'); d.className = e.kind; d.textContent = e.text;
+    if (e.kind === 'ask') for (const a of ['y', 'n']) {
+      const b = document.createElement('button'); b.textContent = a === 'y' ? 'Yes' : 'No';
+      b.style.marginLeft = '6px'; b.onclick = () => { send(a); d.querySelectorAll('button').forEach(x => x.remove()); };
+      d.append(b);
+    }
+    $('log').append(d); d.scrollIntoView();
+  }
+  setTimeout(poll, 700);
+}
+const colors = {sources: '#f59e0b', entities: '#34d399', concepts: '#60a5fa', jobs: '#c084fc', lessons: '#f87171', missing: '#52525b'};
+let nodes = [], edges = [], view = {x: 0, y: 0, k: 1}, drag = null, heat = 1;
+async function refresh() {
+  const g = await api('/api/graph'), old = new Map(nodes.map(n => [n.id, n]));
+  if (g.nodes.length !== nodes.length || g.edges.length !== edges.length) heat = 1;
+  nodes = g.nodes.map((n, i) => ({x: Math.cos(i * 2.4) * 8 * i, y: Math.sin(i * 2.4) * 8 * i, vx: 0, vy: 0, ...old.get(n.id), ...n}));
+  const by = new Map(nodes.map(n => [n.id, n]));
+  edges = g.edges.map(([a, b]) => [by.get(a), by.get(b)]);
+  const s = await api('/api/state');
+  $('bar').textContent = `second brain: ${nodes.length} pages, ${edges.length} links · ${s.lint.length} wiki lint · ${s.failures} unhandled failures`
+    + (busy ? ' · working…' : '') + ' · ' + Object.entries(s.jobs).filter(([, v]) => v === 'running').map(([k]) => k).join(' ');
+  setTimeout(refresh, 3000);
+}
+function step() {
+  if (heat < .02) return;
+  heat *= .99;
+  for (const a of nodes) for (const b of nodes) if (a !== b) {
+    const dx = a.x - b.x, dy = a.y - b.y, d = dx * dx + dy * dy + 25; a.vx += dx / d * 40; a.vy += dy / d * 40;
+  }
+  for (const [a, b] of edges) {
+    const dx = b.x - a.x, dy = b.y - a.y, f = (Math.hypot(dx, dy) - 90) * .0015;
+    a.vx += dx * f; a.vy += dy * f; b.vx -= dx * f; b.vy -= dy * f;
+  }
+  for (const n of nodes) {
+    n.vx -= n.x * .002; n.vy -= n.y * .002; n.vx *= .8; n.vy *= .8;
+    if (n !== drag?.node) { n.x += n.vx * heat * 2; n.y += n.vy * heat * 2; }
+  }
+}
+const c = $('c'), g = c.getContext('2d');
+function draw() {
+  step();
+  const r = devicePixelRatio || 1, w = c.clientWidth, h = c.clientHeight;
+  if (c.width !== w * r || c.height !== h * r) { c.width = w * r; c.height = h * r; }
+  g.setTransform(r, 0, 0, r, 0, 0); g.clearRect(0, 0, w, h);
+  g.translate(w / 2 + view.x, h / 2 + view.y); g.scale(view.k, view.k);
+  g.strokeStyle = '#3f3f46';
+  for (const [a, b] of edges) { g.beginPath(); g.moveTo(a.x, a.y); g.lineTo(b.x, b.y); g.stroke(); }
+  g.font = '11px system-ui'; g.textAlign = 'center';
+  for (const n of nodes) {
+    g.fillStyle = colors[n.kind] || '#999'; g.beginPath(); g.arc(n.x, n.y, 7, 0, 7); g.fill();
+    g.fillStyle = '#d4d4d8'; g.fillText(n.title.slice(0, 28), n.x, n.y + 19);
+  }
+  requestAnimationFrame(draw);
+}
+const at = e => ({x: (e.offsetX - c.clientWidth / 2 - view.x) / view.k, y: (e.offsetY - c.clientHeight / 2 - view.y) / view.k});
+c.onpointerdown = e => { const p = at(e); drag = {node: nodes.find(n => Math.hypot(n.x - p.x, n.y - p.y) < 11), sx: e.offsetX, sy: e.offsetY, moved: false}; c.setPointerCapture(e.pointerId); };
+c.onpointermove = e => {
+  if (!drag) return;
+  const dx = e.offsetX - drag.sx, dy = e.offsetY - drag.sy;
+  if (Math.abs(dx) + Math.abs(dy) > 3) drag.moved = true;
+  if (!drag.moved) return;
+  if (drag.node) { Object.assign(drag.node, at(e)); heat = Math.max(heat, .2); }
+  else { view.x += dx; view.y += dy; drag.sx = e.offsetX; drag.sy = e.offsetY; }
+};
+c.onpointerup = async () => {
+  if (drag?.node && !drag.moved) $('page').textContent = (await api('/api/page?id=' + encodeURIComponent(drag.node.id))).text;
+  drag = null;
+};
+c.onwheel = e => { e.preventDefault(); view.k = Math.min(4, Math.max(.2, view.k * (e.deltaY < 0 ? 1.1 : .9))); };
+poll(); refresh(); draw();
+</script>

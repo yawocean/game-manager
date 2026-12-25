@@ -12,10 +12,11 @@ class Config:
     data: dict
     path: Path
     repo: Path
+    state_dir: Path | None = None
 
     @property
     def state(self) -> Path:
-        return self.repo / ".gm"
+        return self.state_dir or self.repo / ".gm"
 
     @property
     def policy_digest(self) -> str:
@@ -40,4 +41,12 @@ def load(repo=".", path=None) -> Config:
     path = Path(path) if path else repo / "gm.toml"
     if not path.exists():
         path = TOOL_ROOT / "gm.toml"
-    return Config(tomllib.loads(path.read_text()), path, repo)
+    data = tomllib.loads(path.read_text())
+    local = repo / ".gm" / "local.toml"
+    if local.exists():  # machine-local: model ids and worker consent only, never policy
+        extra = tomllib.loads(local.read_text())
+        for role, values in extra.get("models", {}).items():
+            data["models"].get(role, {}).update({k: v for k, v in values.items() if k == "id"})
+        if "allow_model_credentials" in extra.get("pool", {}):
+            data["pool"]["allow_model_credentials"] = extra["pool"]["allow_model_credentials"]
+    return Config(data, path, repo)

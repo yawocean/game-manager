@@ -14,7 +14,8 @@ def task(**kw):
 
 def test_two_writers_of_one_asset_refused():
     with pytest.raises(ValueError, match="one writer"):
-        contracts.load_plan({"tasks": [task(), task(id="b", owned_paths=["assets/x.blend"])]})
+        contracts.load_plan({"tasks": [task(), task(id="b", owned_paths=["assets/x.blend"],
+                                                 artifacts=["assets/x.blend"])]})
 
 
 def test_cycle_and_missing_criteria_refused():
@@ -87,3 +88,19 @@ def test_dirty_worktree_kept(sandbox):
 def test_required_unknown_check_is_inconclusive():
     res = [{"required": True, "status": checks.INCONCLUSIVE}]
     assert checks.verdict(res) == checks.INCONCLUSIVE and checks.verdict([]) == checks.INCONCLUSIVE
+
+
+def test_artifact_outside_owned_paths_refused():
+    """Real run: Lead listed the engine's crate.glb as a worker artifact; the job could never pass."""
+    with pytest.raises(ValueError, match="outside owned_paths"):
+        contracts.load_plan({"tasks": [task(artifacts=["assets/x", "crate.glb"])]})
+
+
+def test_ps_fallback_sees_process_group():
+    p = subprocess.Popen(["sleep", "30"], start_new_session=True)
+    try:
+        assert scheduler.group_stats_ps(p.pid)[0] == [p.pid]
+    finally:
+        p.kill()
+        p.wait()
+    assert scheduler.group_stats_ps(p.pid)[0] == []

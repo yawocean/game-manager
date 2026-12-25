@@ -1,0 +1,4 @@
+#!/bin/sh
+# Put this folder on PATH (or symlink this file), then run `gm chat` inside your game repo.
+root=$(dirname "$(dirname "$(readlink -f "$0")")")
+PYTHONPATH="$root${PYTHONPATH:+:$PYTHONPATH}" exec python3 -m gm "$@"

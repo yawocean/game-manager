@@ -43,13 +43,40 @@ def main(argv=None):
         a("--test"), a("--before"), a("--rule"), a("--recipe"))
     cmd("defer", "hand an incident to the owner", a("id"), a("--why", required=True))
     cmd("hook", "Claude Code hook entry", a("which", choices=["failure", "stop"]))
+    cmd("init", "scaffold a game repo")
+    cmd("setup", "check which models your subscription serves; consent for workers")
+    cmd("chat", "the harness: one chat with the Lead")
+    cmd("ui", "the harness as a local web app with the second-brain graph",
+        a("--port", type=int, default=8765), a("--no-browser", action="store_true"))
+    cmd("brain", "second brain", a("action", choices=["lint", "index", "graph"]))
     cmd("demo", "run the acceptance demo in a fresh sandbox", a("dir"))
     args = ap.parse_args(argv)
 
     if args.cmd == "demo":
         from . import demo
         return demo.main(args.dir, args.config)
+    if args.cmd == "init":
+        from . import setup
+        print("created:", setup.init(args.repo) or "nothing, already set up")
+        return 0
     cfg = config.load(args.repo, args.config)
+    if args.cmd == "setup":
+        from . import setup
+        setup.setup(cfg)
+        return 0
+    if args.cmd == "chat":
+        from .harness import Harness
+        return Harness(args.repo).repl()
+    if args.cmd == "ui":
+        from . import ui
+        return ui.serve(args.repo, args.port, not args.no_browser)
+    if args.cmd == "brain":
+        from . import brain
+        if args.action == "index":
+            brain.index(cfg.repo)
+        else:
+            show(brain.lint(cfg.repo) if args.action == "lint" else brain.graph(cfg.repo))
+        return 0
 
     if args.cmd == "hook":
         try:

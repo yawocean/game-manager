@@ -13,6 +13,10 @@ The owner talks only to you. Never ask them to relay messages.
    the owner's.
 6. Repeated manual step or repeated failure: hand it to the workflow engineer.
 
+## Second brain
+
+Read `brain/wiki/index.md` before planning, if the repo has one. Its schema is `brain/CLAUDE.md`.
+
 ## Self-improvement is part of every task
 
 A failed key step (and any new workflow or skill that fails) is not done when the retry works.

@@ -27,6 +27,10 @@ class Task:
         for p in self.owned_paths:
             if p.startswith("/") or ".." in p.split("/") or p.startswith(".git"):
                 raise ValueError(f"task {self.id}: unsafe owned path {p!r}")
+        for a in self.artifacts:
+            if not any(a == p or (p.endswith("/") and a.startswith(p)) for p in self.owned_paths):
+                raise ValueError(f"task {self.id}: artifact {a!r} is outside owned_paths; list only files "
+                                 "this worker writes (the engine produces recipe outputs itself)")
 
 
 def overlaps(a: str, b: str) -> bool:

@@ -8,8 +8,8 @@ python = ".venv/bin/python"
 binary = ""                 # e.g. "/opt/blender/blender"; used instead of python when set
 required_version = "5.1.2"  # mismatch => INCONCLUSIVE, never PASS
 
-# Labels are what the owner asked for. `id` stays empty until `gm models` finds an exact
-# display-name match in the provider catalog (or the owner pins one). No substitution.
+# Labels are what the owner asked for. `gm setup` pins ids into .gm/local.toml after checking
+# that your subscription really serves them. No substitution.
 [models.lead]
 label = "Sonnet 5.5"
 effort = "low"
@@ -47,14 +47,12 @@ stall_after_s = 1800    # silent AND no progress AND no CPU for this long => fla
 [pool]
 backend = "process"     # only backend implemented. NOT a VM. See README "Not enforced".
 allow_model_credentials = false
-model_command = ["claude", "-p", "{brief}", "--model", "{model_id}", "--effort", "{effort}",
-                 "--permission-mode", "acceptEdits", "--output-format", "json"]
 
 [policy]
 version = 1
 mode = "report-only"    # report-only | auto
 auto_merge_paths = ["assets/", "recipes/"]   # low-risk scope eligible for auto
-protected_paths = ["gm.toml", "gm/", "rules/", "tests/", "improvements.jsonl", "game/manifest.json", ".claude/", ".github/"]
+protected_paths = ["gm.toml", "gm/", "rules/", "tests/", "improvements.jsonl", "brain/", "game/manifest.json", ".claude/", ".github/"]
 required_checks = ["names", "collections", "origin", "tri_budget", "materials", "finite",
                    "manifest_objects", "roundtrip", "bone_ids", "animation"]
 

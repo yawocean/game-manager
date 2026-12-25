@@ -16,12 +16,43 @@ Run `gm` from this folder (or put it on `PYTHONPATH`) and point it at your game 
 `python3 -m gm --repo <path> ...`. The repo needs `gm.toml`, `game/manifest.json`,
 `recipes/`, `rules/` and `.gm/` in its `.gitignore`; `sandbox_template/` shows the layout.
 
-## Talking to it
+## The app (harness)
 
-Open Claude Code here: that session is your one chat (the Lead, per `CLAUDE.md`).
-`pip install anthropic`, sign in, then `python3 -m gm agents`. It looks up your requested
-labels in the provider catalog and writes `.claude/agents/` only for exact matches.
-Anything else is shown as unavailable; pin an `id` in `gm.toml` if you want a different one.
+Needs [Claude Code](https://claude.com/claude-code) installed and logged in with your
+subscription (`claude`, then `/login`). The harness removes `ANTHROPIC_API_KEY` before every
+call, so nothing is silently billed to the API. Calls count against your plan's usage limits.
+
+```sh
+export PATH="$PWD/bin:$PATH"          # from this folder
+cd ~/my-game
+gm init        # adds what's missing; never overwrites your files
+gm setup       # checks your plan really serves each requested model; asks consent for workers
+gm ui          # web app on 127.0.0.1: chat + second-brain graph   (or `gm chat` in a terminal)
+```
+
+`gm setup` and `gm chat` need Blender: use the `.venv` from Setup, or set `GM_BLENDER_PYTHON`.
+
+One turn: you ask → the Lead (read-only) reads the brain and proposes a plan with proof criteria →
+you approve (`/auto` skips this) → workers run in parallel, each in its own tree → Python
+integrates, proves and reports → **you** approve the merge → the brain records the job → failures
+go to the Workflow Engineer, whose fix is verified by Python before you're asked to merge it.
+
+In chat: `/ingest FILE`, `/keep TITLE`, `/lint`, `/improve`, `/fails`, `/usage`, `/status`,
+`/digest`, `/auto`, `/stop BRANCH`, `/pause`, `/resume`, `/new`, `/help`.
+
+## Second brain
+
+Karpathy's [LLM Wiki pattern](https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f) in
+`brain/` of your game repo: `raw/` (immutable sources), `wiki/` (pages with `[[links]]`),
+`CLAUDE.md` (schema). The app draws it as a graph; click a node to read it. Open `brain/` in
+Obsidian if you prefer.
+
+- `/ingest FILE`: a model reads one source and writes linked pages (uses your plan).
+- `/keep TITLE`: files the Lead's last answer back into the wiki.
+- Jobs, assets and proven lessons are added by Python, with no model call.
+- `gm brain lint`: broken links, orphans, missing summaries.
+
+The brain must live in the game repo. An existing vault elsewhere is not supported yet.
 
 ## Commands
 
@@ -50,7 +81,8 @@ Anything else is shown as unavailable; pin an `id` in `gm.toml` if you want a di
 }]}
 ```
 
-An empty `command` means a model worker. A non-empty one is a scripted worker.
+`command` is the worker process. The harness fills in the model worker (`gm.worker`); hand-written
+plans use a script. Artifacts must sit inside `owned_paths`; recipe outputs are made by the engine.
 
 ## Settings
 
@@ -102,12 +134,15 @@ Built and tested on a 4-CPU Linux container with no KVM, no GPU, no Docker daemo
   `HOME`, scrubbed environment. Same user, full host filesystem and network access. A hostile
   worker or export script could read the signing key in `.gm/` or write anywhere. The broker only
   controls what gets *imported*. No VM image, boot budget, snapshot reset or VM preview.
-- **No live model worker has been run.** The demo uses scripted stand-ins. The model command path
-  is refused by default (`allow_model_credentials = false`) since credentials would sit in the guest.
+- **Model workers run as you.** With consent in `gm setup` they get your Claude login and can run
+  Python through Blender, so they can touch anything you can. Point it only at repos you trust.
+- **One real model run has passed** (a single barrel prop, one worker) plus one real ingest. Parallel
+  model workers, rigs and animation have not been tried with real models. macOS is
+  untested (a `ps` fallback exists for the watchdog). Windows will not work: POSIX process groups.
 - **Reservations are admission control only.** No cgroup limit on CPU/RAM actually used.
 - **No GPU/VRAM detection.** `vram_mb` is what you declare; 0 refuses GPU jobs.
-- **No token/cost ledger or model budget cap.**
-- **No cursor or live preview UI.** Workers can log real operations to `events.jsonl`.
+- **No model budget cap.** `/usage` shows tokens per role.
+- **No cursor or live VM preview.** Workers can log real operations to `events.jsonl`.
 - **No side-by-side review view** for animation feel or design choices; the Lead has to show them.
 - **No flake, false-positive or model-call metrics** (only step timings and failures). Writing the
   fix is the agent's job; `gm` checks the proof.

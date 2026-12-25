@@ -1,0 +1,312 @@
+"""The app: one chat with the Lead. The Lead proposes a plan; this Python executes it."""
+import json, re, shutil, sys, tempfile, time
+from pathlib import Path
+
+from . import brain, claude, config, contracts, evidence, improve, incidents, merge, pool, scheduler
+from . import worktrees
+from .util import git, read_json, write_json
+
+
+def obj(**props):
+    return {"type": "object", "properties": props, "required": list(props), "additionalProperties": False}
+
+
+TEXT, LIST = {"type": "string"}, {"type": "array", "items": {"type": "string"}}
+LEAD_SCHEMA = obj(reply=TEXT, job=TEXT, recipe=TEXT, tasks={"type": "array", "items": obj(
+    id=TEXT, brief=TEXT, role={"type": "string", "enum": ["builder", "utility", "workflow"]},
+    deps=LIST, owned_paths=LIST, artifacts=LIST, criteria=LIST, if_blocked=TEXT)})
+LEAD_SYSTEM = """You are the Lead. The owner talks only to you. You cannot edit or run anything: you
+read the repo and either answer (tasks = []) or propose a task graph the Python engine will run.
+Each task: self-contained brief with pinned inputs, owned_paths (directories end in /; one writer per
+asset; never two writers of one .blend), artifacts (only files the worker itself writes, inside
+owned_paths; the engine runs the recipe afterwards and makes its outputs), acceptance criteria and what to do
+if blocked. Define criteria before work starts. Independent tasks run in parallel. recipe = the name
+of an existing recipes/<name>.json that proves the result. Your memory is the second brain: read
+brain/wiki/index.md first, then only the pages you need, cite them as [[name]], and put what a worker
+needs into its brief. Prefer the fewest tasks and model calls:
+if an existing recipe or script does it, say so. Never ask the owner to relay messages."""
+FIX_SCHEMA = obj(note=TEXT, resolutions={"type": "array", "items": obj(
+    incident=TEXT, how={"type": "string", "enum": ["lint", "regression", "refactor", "defer"]},
+    test=TEXT, rule_json=TEXT, bad_args=LIST, why=TEXT)})
+FIX_SYSTEM = """You are the Workflow Engineer in an isolated improvement worktree. For each incident
+choose the narrowest lasting fix. lint: give rule_json {"id","version":1,"field","value","tolerance",
+"fix"} and bad_args for the fixture generator (it accepts --name --scale --size --rig --loop-break);
+the engine proves it. regression or refactor: edit code and ADD a pytest file under tests/, give its
+path in test. Outside your control or a matter of taste: defer with why. You cannot run commands.
+Never remove or weaken a check, rule or test, and never edit gm.toml or game/manifest.json."""
+
+
+class Harness:
+    def __init__(self, repo, ask=input, say=print):
+        self.cfg = config.load(repo)
+        self.ask, self.say = ask, say
+        self.auto = False
+        self.last_reply = ""
+        self.session = read_json(self.cfg.state / "lead.json", {}).get("session")
+
+    # -- chat -------------------------------------------------------------------------------
+    def model(self, role):
+        m = self.cfg["models"][role]
+        if not m.get("id"):
+            raise RuntimeError(f"{role} ({m['label']}) is not set up: run `gm setup`")
+        return m["id"], m["effort"]
+
+    def lead(self, message):
+        model, effort = self.model("lead")
+
+        def show(_, tool, args):
+            self.say(f"  · {tool} {args.get('file_path') or args.get('pattern') or ''}")
+
+        r = claude.run(message, cwd=self.cfg.repo, model=model, effort=effort, system=LEAD_SYSTEM,
+                       tools=("Read", "Glob", "Grep"), allowed=("Read", "Glob", "Grep"),
+                       schema=LEAD_SCHEMA, resume=self.session, on_event=show,
+                       ledger=self.cfg.state / "usage.jsonl", role="lead")
+        if not r.ok or not r.data:
+            raise RuntimeError(r.error or "Lead returned no structured answer")
+        self.session = r.session_id
+        write_json(self.cfg.state / "lead.json", {"session": self.session})
+        return r.data
+
+    def turn(self, message):
+        answer = self.lead(message)
+        for attempt in (1, 2):
+            self.say(answer["reply"])
+            self.last_reply = answer["reply"]
+            if not answer["tasks"]:
+                return None
+            try:
+                tasks = self.tasks(answer)
+                break
+            except (ValueError, TypeError) as e:
+                improve.capture(self.cfg, "plan", "lead", f"invalid plan: {e}", kind="invalid-state")
+                if attempt == 2:
+                    raise
+                answer = self.lead(f"The engine rejected that plan: {e}. Send a corrected one.")
+        for t in tasks:
+            self.say(f"  [{t.id}] {t.role} writes {', '.join(t.owned_paths)}\n      proof: {'; '.join(t.criteria)}")
+        if not self.auto and self.ask("Run this plan? [y/N] ").strip().lower() != "y":
+            return None
+        outcome = self.execute(answer["job"], answer["recipe"], tasks)
+        try:
+            brain.record_job(self.cfg.repo, f"{answer['job']}-{int(time.time()) % 100000}",
+                             answer["recipe"], tasks, outcome)
+        except Exception as e:  # memory must never turn a shipped job into a failed one
+            improve.capture(self.cfg, "brain", "record", str(e))
+        return outcome
+
+    def tasks(self, plan):
+        if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,40}", plan["job"]):
+            raise ValueError("job must be a short lowercase-hyphen name")
+        if not (self.cfg.repo / "recipes" / f"{plan['recipe']}.json").is_file():
+            raise ValueError(f"no recipe named {plan['recipe']!r}")
+        return contracts.load_plan({"tasks": [
+            {**t, "command": ["{python}", "-m", "gm.worker"], "timeout_s": 1800,
+             "resources": {"cpu": 1, "ram_mb": 2048, "vram_mb": 0}} for t in plan["tasks"]]})
+
+    # -- execution: no model decides anything below this line --------------------------------
+    def execute(self, job, recipe, tasks):
+        if not self.cfg["pool"]["allow_model_credentials"]:
+            raise RuntimeError("model workers are not allowed yet: run `gm setup`")
+        for t in tasks:
+            self.model(t.role)
+        job = f"{job}-{int(time.time()) % 100000}"
+        write_json(self.cfg.state / "plans" / f"{job}.json",
+                   {"recipe": recipe, "tasks": [t.__dict__ for t in tasks]})
+        sched = scheduler.from_config(self.cfg)
+        base = worktrees.pin_base(self.cfg.repo)
+        try:
+            res = pool.dispatch(self.cfg, sched, job, tasks, base, say=self.say)
+        except KeyboardInterrupt:
+            for t in tasks:
+                sched.stop(f"gm/{job}/{t.id}")
+            self.say("stopped; worktrees and guest files kept")
+            return "stopped"
+        errors = {k: r["error"] for k, r in res.items() if not r["ok"]}
+        if errors:
+            self.say("failed: " + json.dumps(errors, indent=2)[:1500])
+            return "failed"
+        try:
+            cand = merge.integrate(self.cfg, job, [res[t.id]["branch"] for t in tasks])
+        except RuntimeError as e:
+            self.say(f"cannot integrate: {e}")
+            return "failed"
+        self.say("proving the combined commit…")
+        packet = evidence.produce(self.cfg, job, recipe, base, cand["candidate"])
+        scope = [p for t in tasks for p in t.owned_paths]
+        out = merge.admit(self.cfg, cand, packet, scope)
+        verdict = read_json(packet / "packet.json")["verdict"]
+        self.say(f"proof {verdict}: {packet / 'summary.md'}\npreview: {packet / 'preview.png'}")
+        if out["admitted"]:
+            self.say("merged")
+            return "merged"
+        self.say("not merged: " + "; ".join(out["reasons"]))
+        if out["reasons"] == ["report-only: eligible, not merged"]:
+            if self.ask("Proof passed. Merge it? [y/N] ").strip().lower() == "y":
+                done = merge.admit(self.cfg, cand, packet, scope, owner_approved=True)
+                self.say("merged" if done["admitted"] else f"refused: {done['reasons']}")
+                return "merged" if done["admitted"] else "refused"
+            return "eligible"
+        return "blocked"
+
+    # -- self-improvement --------------------------------------------------------------------
+    def improve(self):
+        pending = improve.open_incidents(self.cfg)[:5]
+        if not pending:
+            self.say("no unhandled failures")
+            return []
+        model, effort = self.model("workflow")
+        name = f"fix-{int(time.time()) % 100000}"
+        base = worktrees.pin_base(self.cfg.repo)
+        _, wt = worktrees.add(self.cfg, "improve", name, base)
+        brief = [{k: i[k] for k in ("id", "requirement", "reproduction", "count", "suggested")}
+                 for i in pending]
+        r = claude.run(f"Incidents:\n{json.dumps(brief, indent=2)}", cwd=wt, model=model,
+                       effort=effort, system=FIX_SYSTEM, tools=("Read", "Write", "Edit", "Glob", "Grep"),
+                       allowed=("Read", "Glob", "Grep"), schema=FIX_SCHEMA,
+                       ledger=self.cfg.state / "usage.jsonl", role="workflow")
+        if not r.ok or not r.data:
+            raise RuntimeError(r.error or "no structured answer")
+        self.say(r.data["note"])
+        # judged in the worktree, incidents stay in the main state directory
+        judge = config.Config(self.cfg.data, self.cfg.path, wt, self.cfg.state)
+        fixed, known = [], {i["id"] for i in pending}
+        for fix in r.data["resolutions"]:
+            iid = fix["incident"]
+            if iid not in known:
+                continue
+            try:
+                if fix["how"] == "defer":
+                    improve.defer(self.cfg, iid, fix["why"])
+                    self.say(f"  {iid}: deferred to you: {fix['why']}")
+                    continue
+                if fix["how"] == "lint":
+                    rule = {**json.loads(fix["rule_json"]), "incident": iid}
+                    if not re.fullmatch(r"[a-z0-9_]+", rule["id"]) or (wt / "rules" / f"{rule['id']}.json").exists():
+                        raise ValueError("rule id must be new and simple")
+                    incidents.propose_rule(judge, rule, fix["bad_args"], [],
+                                           sorted((wt / "assets").glob("*.blend")))
+                    improve.resolve(judge, iid, "lint", rule=rule["id"])
+                else:
+                    improve.resolve(judge, iid, fix["how"], test=fix["test"], before=base)
+                fixed.append(iid)
+                self.say(f"  {iid}: {fix['how']} proven")
+            except Exception as e:  # unproven fixes don't count
+                self.say(f"  {iid}: rejected: {e}")
+        if fixed and self._land(wt, base, name):
+            brain.record_lessons(self.cfg.repo)
+            return fixed
+        for iid in fixed:  # not landed => not fixed
+            improve._update(self.cfg, lambda items, iid=iid: items[iid].update(status="open"))
+        return []
+
+    def _land(self, wt, base, name):
+        git(wt, "add", "-A")
+        git(wt, "commit", "-q", "-m", f"improve: {name}")
+        self.say(git(wt, "diff", "--stat", base, "HEAD"))
+        if self.ask(f"Improvement proven in {wt}. Merge it? [y/N] ").strip().lower() != "y":
+            return False
+        try:
+            merge._advance(self.cfg, "main", git(wt, "rev-parse", "HEAD"), base)
+        except RuntimeError as e:
+            self.say(f"not merged: {e}")
+            return False
+        merge.journal(self.cfg, "shipped", candidate=name, rollback_to=base, target="main")
+        return True
+
+    # -- second brain -------------------------------------------------------------------------
+    def ingest(self, source):
+        repo = self.cfg.repo
+        if not brain.root(repo).is_dir():
+            raise RuntimeError("no brain/ yet: run `gm init`")
+        raw = brain.add_raw(repo, source)
+        model, effort = self.model("workflow")
+        before = brain.raw_digests(repo)
+        r = claude.run(f"Ingest raw/{raw.name} following CLAUDE.md.", cwd=brain.root(repo),
+                       model=model, effort=effort, tools=("Read", "Write", "Edit", "Glob", "Grep"),
+                       allowed=("Read", "Glob", "Grep"), ledger=self.cfg.state / "usage.jsonl",
+                       role="brain")
+        if brain.raw_digests(repo) != before:
+            raise RuntimeError("ingest changed raw/; not committed. Check `git status`")
+        if not r.ok:
+            raise RuntimeError(r.error)
+        brain.index(repo)
+        brain.log(repo, "ingest", raw.name)
+        brain.commit(repo, f"ingest {raw.name}")
+        self.say(r.text)
+        self.say("\n".join(brain.lint(repo)) or "wiki lint: clean")
+
+    def keep(self, title):
+        """File the Lead's last answer back into the wiki (no model call)."""
+        if not title or not self.last_reply:
+            raise RuntimeError("usage: /keep <title>, after an answer")
+        repo = self.cfg.repo
+        name = brain.write_page(repo, "concepts", brain.slug(title), title,
+                                self.last_reply.strip().splitlines()[0][:150], self.last_reply)
+        brain.index(repo)
+        brain.log(repo, "query", title)
+        brain.commit(repo, f"keep {name}")
+        self.say(f"saved [[{name}]]")
+
+    # -- REPL --------------------------------------------------------------------------------
+    def command(self, line):
+        name, _, arg = line[1:].partition(" ")
+        sched = scheduler.from_config(self.cfg)
+        if name in ("quit", "exit"):
+            return False
+        if name == "help":
+            self.say("/ingest FILE  /keep TITLE  /lint  /improve  /fails  /usage  /status  /digest  /auto  /stop BRANCH  /pause  /resume  /new  /quit")
+        elif name == "ingest":
+            self.ingest(arg.strip())
+        elif name == "keep":
+            self.keep(arg.strip())
+        elif name == "lint":
+            self.say("\n".join(brain.lint(self.cfg.repo)) or "wiki lint: clean")
+        elif name == "improve":
+            self.improve()
+        elif name == "fails":
+            self.say(json.dumps(improve.report(self.cfg), indent=2))
+        elif name == "usage":
+            self.say(json.dumps(claude.usage(self.cfg.state), indent=2))
+        elif name == "status":
+            self.say(json.dumps(sched.snapshot()["jobs"], indent=2))
+        elif name == "digest":
+            self.say(json.dumps(merge.digest_report(self.cfg), indent=2, default=str))
+        elif name == "auto":
+            self.auto = not self.auto
+            self.say(f"run plans without asking: {self.auto} (merging still asks)")
+        elif name in ("pause", "resume"):
+            sched.pause_all(name == "pause")
+        elif name == "stop":
+            self.say(str(sched.stop(arg.strip())))
+        elif name == "new":
+            self.session = None
+            (self.cfg.state / "lead.json").unlink(missing_ok=True)
+        else:
+            self.say("unknown command; /help")
+        return True
+
+    def handle(self, line):
+        """One line from the owner, terminal or app. False means quit."""
+        try:
+            if line.startswith("/"):
+                return self.command(line)
+            outcome = self.turn(line)
+            pending = len(improve.open_incidents(self.cfg))
+            if outcome and pending:
+                if self.auto or self.ask(f"{pending} unhandled failure(s). Fix them now? [Y/n] ").strip().lower() != "n":
+                    self.improve()
+        except claude.UsageLimit as e:
+            self.say(f"subscription usage limit reached, stopping here: {e}")
+        except Exception as e:
+            self.say(f"error: {e}")
+        return True
+
+    def repl(self):
+        self.say(f"gm · {self.cfg.repo} · /help")
+        while True:
+            try:
+                line = self.ask("\n> ").strip()
+                if line and not self.handle(line):
+                    return 0
+            except (EOFError, KeyboardInterrupt):
+                return 0

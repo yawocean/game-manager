@@ -5,9 +5,15 @@ process group, but runs as the same user and can reach the host filesystem and n
 import json, os, shutil, subprocess, sys, time
 from pathlib import Path
 
-from . import improve, models, worktrees
+from . import improve, worktrees
 from .config import TOOL_ROOT
 from .util import atomic_write, export_tree, file_digest, git, under, write_json
+
+
+LOGIN_VARS = {"HOME", "USER", "LOGNAME", "SHELL", "TERM", "TMPDIR", "ANTHROPIC_BASE_URL",
+              "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy",
+              "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "GM_CLAUDE_BIN"}
+LOGIN_PREFIXES = ("CLAUDE", "XDG_")
 
 
 class Guest:
@@ -27,32 +33,29 @@ class Guest:
         keep = {k: os.environ[k] for k in ("PATH", "LANG", "GM_MODEL_CALLS") if k in os.environ}
         env = {**keep, "HOME": str(self.root / "home"), "GM_ARTIFACTS": str(self.artifacts),
                "PYTHONPATH": str(TOOL_ROOT), "GM_CONFIG": str(self.cfg.path),
-               "PYTHONDONTWRITEBYTECODE": "1"}
+               "PYTHONDONTWRITEBYTECODE": "1", "GM_REPO": str(self.cfg.repo)}
+        if self.is_model_worker():
+            # Claude Code finds its login through these (keychain lookup needs USER). API keys
+            # and unrelated host secrets stay out.
+            env.update({k: v for k, v in os.environ.items()
+                        if k in LOGIN_VARS or k.startswith(LOGIN_PREFIXES)})
         if os.environ.get("GM_BLENDER_PYTHON"):
             env["GM_BLENDER_PYTHON"] = os.environ["GM_BLENDER_PYTHON"]
         return env
 
+    def is_model_worker(self):
+        return "gm.worker" in self.task.command
+
     def argv(self):
+        if self.is_model_worker() and not self.cfg["pool"]["allow_model_credentials"]:
+            raise RuntimeError(f"{self.task.id}: model workers not allowed; run `gm setup`")
         if self.task.command:
             return [sys.executable if a == "{python}" else a for a in self.task.command]
-        if not models.calls_enabled():
-            raise models.ModelCallsDisabled(f"{self.task.id} needs a model and calls are disabled")
-        if not self.cfg["pool"]["allow_model_credentials"]:
-            raise RuntimeError(f"{self.task.id}: model worker needs credentials in the guest; "
-                               "the process backend can't protect them (pool.allow_model_credentials)")
-        catalog, why = models.fetch_catalog()
-        m = models.resolve(self.cfg["models"], catalog, why)[self.task.role]
-        if not m["available"]:
-            raise RuntimeError(f"{self.task.role}: {m['label']} unavailable: {m['why']}")
-        brief = (self.root / "brief.json").read_text()
-        return [a.format(brief=brief, model_id=m["id"], effort=m["effort"])
-                for a in self.cfg["pool"]["model_command"]]
+        raise RuntimeError(f"{self.task.id}: empty command; model workers run via gm.worker")
 
     def spawn(self):
         argv = self.argv()
         env = self.env()
-        if not self.task.command and os.environ.get("ANTHROPIC_API_KEY"):
-            env["ANTHROPIC_API_KEY"] = os.environ["ANTHROPIC_API_KEY"]
         log = open(self.artifacts / "worker.log", "wb")
         return subprocess.Popen(argv, cwd=self.src, env=env, stdout=log, stderr=log,
                                 start_new_session=True)
@@ -70,7 +73,7 @@ class Guest:
                 if rel not in base:
                     raise PermissionError(f"symlink from guest refused: {rel}")
                 present.add(rel)
-            elif p.is_file() and "__pycache__" not in rel and not rel.endswith(".blend1"):
+            elif p.is_file() and "__pycache__" not in rel and not rel.startswith("scratch/") and not rel.endswith(".blend1"):
                 present.add(rel)
                 if git(self.cfg.repo, "hash-object", "--no-filters", str(p)) != base.get(rel):
                     out.append(rel)
@@ -173,7 +176,11 @@ def dispatch(cfg, sched, job, tasks, base, say=print, poll=0.1):
                                 (guest.src / a).unlink()
                             else:
                                 (guest.src / a).write_bytes(orig.stdout)
-                branch, commit = broker_import(cfg, job, guest)
+                try:
+                    branch, commit = broker_import(cfg, job, guest)
+                except Exception as e:  # keep what the worker said, so the fix isn't a guess
+                    log = (guest.artifacts / "worker.log").read_text(errors="replace")[-400:]
+                    raise RuntimeError(f"worker said: {log}\n{e}") from None
                 results[tid] = {"ok": True, "branch": branch, "commit": commit,
                                 "artifacts": list(guest.task.artifacts),
                                 "guest_src": cfg.state / "worktrees" / job / tid}
@@ -183,7 +190,7 @@ def dispatch(cfg, sched, job, tasks, base, say=print, poll=0.1):
         sched.tick()
         time.sleep(poll)
     for tid, r in results.items():
-        if tid in began and r.get("error") != "stopped":  # an owner stop is not a failure
+        if tid in began and r.get("error") != "stopped" and "USAGE_LIMIT" not in r.get("error", ""):  # an owner stop is not a failure
             improve.observe(cfg, "task", tid, time.monotonic() - began[tid], r["ok"], r.get("error", ""))
     return results
 
