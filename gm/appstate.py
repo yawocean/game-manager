@@ -14,16 +14,19 @@ def home():
 class RepoLock:
     """Held while a job runs; released while waiting for the owner so other sessions can work."""
 
-    def __init__(self, lock):
-        self.lock, self.held = lock, False
+    def __init__(self, lock, stopped=lambda: False):
+        self.lock, self.stopped, self.held = lock, stopped, False
 
     def __enter__(self):
-        self.lock.acquire()
+        while not self.lock.acquire(timeout=0.3):
+            if self.stopped():  # Stop must also reach a job still waiting for its turn
+                raise RuntimeError("stopped while waiting for another session's job")
         self.held = True
 
     def __exit__(self, *_):
-        self.held = False
-        self.lock.release()
+        if self.held:  # never release a lock another session now holds
+            self.held = False
+            self.lock.release()
 
 
 class Runner:
@@ -32,6 +35,7 @@ class Runner:
     def __init__(self, store, meta):
         self.store, self.meta = store, meta
         self.pending, self.busy, self.question = [], False, None
+        self.answer, self.stopping = None, False
         self.cond = threading.Condition()
         self.harness, self.thread = None, None
 
@@ -52,8 +56,9 @@ class Runner:
         if not self.harness:
             h = Harness(self.meta["repo"], ask=self.ask, say=lambda t: self.add("gm", t))
             h.session = self.meta.get("lead_session")
-            h.lock = RepoLock(self.store.repo_lock(self.meta["repo"]))
+            h.lock = RepoLock(self.store.repo_lock(self.meta["repo"]), lambda: self.stopping)
             self.harness = h
+        self.harness.cfg = config.load(self.meta["repo"])  # `gm setup` may have run since
         lead = self.harness.cfg["models"]["lead"]
         lead.update({k: v for k, v in self.meta.get("lead", {}).items() if v})
         self.harness.auto = self.meta.get("auto", False)
@@ -80,7 +85,7 @@ class Runner:
         if self.meta["title"] == "New session" and not text.startswith("/"):
             self.meta["title"] = text.strip().splitlines()[0][:60]
         with self.cond:
-            if self.question:
+            if self.question and self.answer is None:
                 self.answer = text
                 self.cond.notify_all()
                 return
@@ -96,16 +101,26 @@ class Runner:
                 while not self.pending:
                     self.cond.wait()
                 line = self.pending.pop(0)
-                self.busy = True
+                self.busy, self.stopping = True, False
             try:
                 if self.meta.get("parent"):
                     self.side_turn(line)
                     continue
                 h = self._harness()
-                before = len(self.meta["events"])
+                before, auto = len(self.meta["events"]), h.auto
+                with self.store.lock:
+                    notes = self.meta.get("notes") if not line.startswith("/") else None
+                    line = side.with_notes(self.meta, line)
+                last, h.last_reply = h.last_reply, None if notes else h.last_reply
                 with brain.use(self.meta.get("brain", "")):
-                    h.handle(side.with_notes(self.meta, line))
-                failed = any(e["text"].startswith(("error:", "failed:")) for e in self.meta["events"][before:])
+                    h.handle(line)
+                if notes and h.last_reply is None:  # the Lead never answered: keep the owner's decisions
+                    h.last_reply = last
+                    with self.store.lock:
+                        self.meta["notes"] = notes + self.meta["notes"]
+                if line.split()[0] == "/auto" and h.auto != auto:
+                    self.meta["auto"] = h.auto
+                failed = any(e["text"].startswith(("error:", "failed:", "subscription usage limit")) for e in self.meta["events"][before:])
                 self.meta.update(lead_session=h.session, status="error" if failed else "done")
             except Exception as e:
                 self.add("gm", f"error: {e}")
@@ -130,6 +145,7 @@ class Runner:
     def stop(self):
         with self.cond:
             self.pending.clear()
+            self.stopping = True
         if self.thread:
             claude.cancel(self.thread.ident)
         if self.harness:
@@ -150,8 +166,7 @@ class Store:
         self.lock = threading.RLock()
         self.runners, self.locks = {}, {}
         self.settings = read_json(self.dir / "app.json", {"repos": []})
-        if repo:
-            self.add_repo(repo)
+        self.default = self.add_repo(repo) if repo else None  # the repo Yak was opened on
         for path in (self.dir / "sessions").glob("*.json"):
             meta = read_json(path)
             self.runners[meta["id"]] = Runner(self, meta)
@@ -169,10 +184,15 @@ class Store:
             write_json(self.dir / "app.json", self.settings)
         return str(root)
 
+    def repos(self):
+        """Registered repos still on disk; one moved folder must not stop the app."""
+        return [r for r in self.settings["repos"] if (Path(r) / "gm.toml").is_file()]
+
     def repo(self, path=None):
         """Only registered repos are reachable through the app."""
-        path = path or self.settings["repos"][0]
-        if path not in self.settings["repos"]:
+        known = self.repos()
+        path = path or (self.default if self.default in known else known[0] if known else None)
+        if path not in known:
             raise PermissionError("unknown repo")
         return path
 
@@ -183,17 +203,17 @@ class Store:
 
     def new_session(self, repo, title="New session", **extra):
         repo, game = self.repo(repo), str(extra.pop("game", "")).strip()[:40]
-        if game and not extra.get("parent"):
-            key = brain.slug(game)
-            if not extra.get("scheduled") and any(
-                    r.meta["repo"] == repo and r.meta.get("game") == key and not r.meta.get("parent")
-                    and not r.meta.get("scheduled") for r in list(self.runners.values())):
-                raise ValueError(f"{game} already has a session: each session is for a different game")
-            extra.update(game=key, brain=brain.create(repo, key))
-            title = game if title == "New session" else title
-        meta = {"id": secrets.token_hex(6), "repo": repo, "title": title, "events": [],
-                "updated": time.time(), "status": "idle", **extra}
-        with self.lock:
+        with self.lock:  # two quick clicks must not open the same game twice
+            if game and not extra.get("parent"):
+                key = brain.slug(game)
+                if not extra.get("scheduled") and any(
+                        r.meta["repo"] == repo and r.meta.get("game") == key and not r.meta.get("parent")
+                        and not r.meta.get("scheduled") for r in self.runners.values()):
+                    raise ValueError(f"{game} already has a session: each session is for a different game")
+                extra.update(game=key, brain=brain.create(repo, game))
+                title = game if title == "New session" else title
+            meta = {"id": secrets.token_hex(6), "repo": repo, "title": title, "events": [],
+                    "updated": time.time(), "status": "idle", **extra}
             self.runners[meta["id"]] = Runner(self, meta)
             self.save(meta)
         return meta["id"]
@@ -212,8 +232,8 @@ class Store:
 
     def listing(self):
         out = []
-        for repo in self.settings["repos"]:
-            rows = sorted((r for r in self.runners.values() if r.meta["repo"] == repo),
+        for repo in self.repos():
+            rows = sorted((r for r in list(self.runners.values()) if r.meta["repo"] == repo),
                           key=lambda r: -r.meta["updated"])
             out.append({"path": repo, "name": Path(repo).name, "sessions": [
                 {"id": r.meta["id"], "title": r.meta["title"], "status": r.status(),
@@ -224,7 +244,7 @@ class Store:
 
     def search(self, query):
         q, hits = query.lower().strip(), []
-        for r in self.runners.values():
+        for r in list(self.runners.values()):
             for e in [{"text": r.meta["title"]}, *r.meta["events"]]:
                 i = e["text"].lower().find(q)
                 if q and i >= 0:
@@ -249,8 +269,8 @@ class Schedules:
             return after + task["minutes"] * 60
         hour, minute = map(int, task["at"].split(":"))
         day = time.localtime(after)
-        candidate = time.mktime((day.tm_year, day.tm_mon, day.tm_mday, hour, minute, 0, 0, 0, -1))
-        return candidate if candidate > after else candidate + 86400
+        on = lambda d: time.mktime((day.tm_year, day.tm_mon, day.tm_mday + d, hour, minute, 0, 0, 0, -1))
+        return on(0) if on(0) > after else on(1)  # calendar day, so a clock change keeps the time
 
     def save(self, data):
         task = {"id": data.get("id") or secrets.token_hex(4), "title": str(data["title"]).strip()[:60],
@@ -260,6 +280,8 @@ class Schedules:
                 "game": str(data.get("game", "")).strip()[:40]}
         if not task["title"] or not task["prompt"]:
             raise ValueError("title and prompt are required")
+        if task["game"] and brain.slug(task["game"]) not in brain.names(task["repo"]):
+            raise ValueError(f"{task['game']} is not a game in {Path(task['repo']).name}")
         if task["kind"] == "every":
             task["minutes"] = int(data["minutes"])
             if task["minutes"] < 5:
@@ -270,7 +292,9 @@ class Schedules:
             raise ValueError("kind must be 'every' or 'daily' with HH:MM")
         task["next_run"] = self.next_time(task, self.clock())
         with self.store.lock:
-            write_json(self.path, [t for t in self.all() if t["id"] != task["id"]] + [task])
+            tasks = self.all()  # edits stay in place, so the list does not jump
+            known = any(t["id"] == task["id"] for t in tasks)
+            write_json(self.path, [task if t["id"] == task["id"] else t for t in tasks] + ([] if known else [task]))
         return task
 
     def delete(self, task_id):
@@ -290,7 +314,7 @@ class Schedules:
         return sid
 
     def tick(self):
-        busy = {r.meta["title"] for r in self.store.runners.values() if r.busy or r.question}
+        busy = {r.meta["title"] for r in list(self.store.runners.values()) if r.busy or r.question}
         return [self.run(t["id"]) for t in self.all()
                 if t["enabled"] and t["next_run"] <= self.clock() and t["title"] not in busy]
 

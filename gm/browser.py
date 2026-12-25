@@ -2,6 +2,7 @@
 Page content never runs inside the app's window. Only http(s) pages; never the app itself."""
 import os, queue, threading
 from pathlib import Path
+from urllib.parse import urlsplit
 
 VIEW = {"width": 1100, "height": 720}
 
@@ -66,8 +67,9 @@ class Browser:
 
     def _route(self, route):
         url = route.request.url
-        mine = self.blocked_port and any(f"//{h}:{self.blocked_port}" in url
-                                         for h in ("127.0.0.1", "localhost", "[::1]", "0.0.0.0"))
+        part = urlsplit(url)  # parsed, so user@host cannot hide the app and a query cannot trip this
+        mine = (self.blocked_port and part.port == self.blocked_port
+                and part.hostname in ("127.0.0.1", "localhost", "::1", "0.0.0.0"))
         if mine or not url.startswith(("http://", "https://", "data:", "blob:")):
             return route.abort()
         route.continue_()
@@ -99,8 +101,9 @@ class Browser:
         elif op == "close_tab":
             if len(pages) == 1:
                 context.new_page()
-            context.pages[int(a["index"])].close()
-            state["active"] = 0
+            index = int(a["index"])
+            context.pages[index].close()
+            state["active"] = max(0, state["active"] - (index <= state["active"]))
         elif op == "shot":
             page.wait_for_timeout(50)
             return page.screenshot(type="jpeg", quality=75)

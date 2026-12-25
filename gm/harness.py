@@ -97,6 +97,8 @@ class Harness:
         if not self.auto and self.ask("Run this plan? [y/N] ").strip().lower() != "y":
             return None
         with self.lock:
+            if getattr(self.lock, "stopped", bool)():  # Stop landed between the plan and the workers
+                return None
             outcome = self.execute(answer["job"], answer["recipe"], tasks)
         try:
             brain.record_job(self.cfg.repo, f"{answer['job']}-{int(time.time()) % 100000}",
@@ -292,11 +294,13 @@ class Harness:
             self.say(f"run plans without asking: {self.auto} (merging still asks)")
         elif name in ("pause", "resume"):
             sched.pause_all(name == "pause")
+            self.say("all workers paused" if name == "pause" else "workers resumed")
         elif name == "stop":
             self.say(str(sched.stop(arg.strip())))
         elif name == "new":
             self.session = None
             (self.cfg.state / "lead.json").unlink(missing_ok=True)
+            self.say("the Lead starts fresh; the second brain is kept")
         else:
             self.say("unknown command; /help")
         return True

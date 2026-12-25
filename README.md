@@ -30,7 +30,7 @@ Each new session asks which game it is for: one session per game per repo, with 
 `recipes/`). A repo can hold several brains; none is visible to another repo. The Lead is told not
 to read other games' brains, but that part is an instruction, not a sandbox.
 
-Not built: voice, desktop overlay, computer control, cloud or VM execution, Projects.
+Not built: computer control, cloud or VM execution, Projects.
 
 
 Needs [Claude Code](https://claude.com/claude-code) installed and logged in with your
@@ -54,6 +54,23 @@ go to the Workflow Engineer, whose fix is verified by Python before you're asked
 
 In chat: `/ingest FILE`, `/keep TITLE`, `/lint`, `/improve`, `/fails`, `/usage`, `/status`,
 `/digest`, `/auto`, `/stop BRANCH`, `/pause`, `/resume`, `/new`, `/help`.
+
+## Windows
+
+Needs Python 3.11+, Git, and the native Claude Code (`claude.exe`; the npm `claude.cmd` is refused).
+`pip install -r requirements.txt`, put `bin` on PATH, then `yak setup` and `yak ui` in your game
+repo. Untested on real Windows: the process-tree code is tested on Linux through the same library.
+
+## Voice and overlay (Windows)
+
+`pip install -r requirements-voice.txt`, then `yak ui --voice`. Hold Ctrl+Alt+Space, speak, let go.
+Change keys with `yak keys talk=ctrl+shift+v stop=f9` (applies within a second). Speech is turned
+into text on your computer (the model downloads once); "stop", "resume" and "status" use no model;
+"ask <game>: ..." talks to that session's agent; work requests go to the latest game session and
+still wait for your approval in Yak. Voice cannot control the mouse, keyboard or other apps.
+A dot yak sits bottom right, mouths its replies, and while another window is in front tells you
+when a session needs your OK, finishes or fails.
+Microphone, keys, speech and overlay have not been run on a real computer yet.
 
 ## Second brain
 

@@ -48,7 +48,10 @@ def main(argv=None):
     cmd("chat", "the harness: one chat with the Lead")
     cmd("ui", "the harness as a local web app with the second-brain graph",
         a("--port", type=int, default=8765), a("--no-browser", action="store_true"),
-        a("--window", action="store_true", help="open as its own app window"))
+        a("--window", action="store_true", help="open as its own app window"),
+        a("--voice", action="store_true", help="hold-to-talk and the overlay (Windows)"))
+    cmd("keys", "show or change the voice keys, e.g. keys talk=ctrl+shift+v",
+        a("set", nargs="*", metavar="action=keys"))
     cmd("brain", "second brain", a("action", choices=["lint", "index", "graph"]))
     cmd("demo", "run the acceptance demo in a fresh sandbox", a("dir"))
     args = ap.parse_args(argv)
@@ -70,7 +73,13 @@ def main(argv=None):
         return Harness(args.repo).repl()
     if args.cmd == "ui":
         from . import ui
-        return ui.serve(args.repo, args.port, not args.no_browser, args.window)
+        return ui.serve(args.repo, args.port, not args.no_browser, args.window, args.voice)
+    if args.cmd == "keys":
+        from . import voice
+        for pair in args.set:
+            voice.set_key(*pair.partition("=")[::2])
+        show(voice.keys())
+        return 0
     if args.cmd == "brain":
         from . import brain
         if args.action == "index":

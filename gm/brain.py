@@ -38,6 +38,8 @@ def names(repo):
 
 
 def create(repo, title):
+    if not re.search(r"[a-z0-9]", title.lower()):  # else every such name would share one brain
+        raise ValueError("use at least one letter a-z or digit in the name")
     name = slug(title)
     with use(name):
         if init(repo):

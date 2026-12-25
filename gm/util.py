@@ -59,7 +59,7 @@ def locked(path):
 def git(cwd, *args, check=True) -> str:
     # Hooks in a repo a worker touched must never run inside the control plane.
     p = subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "-c", "core.autocrlf=false", *args], cwd=cwd,
-                       capture_output=True, text=True)
+                       capture_output=True, encoding="utf-8", errors="replace")
     if check and p.returncode:
         raise RuntimeError(f"git {' '.join(args)}: {p.stderr.strip() or p.stdout.strip()}")
     return p.stdout.strip()

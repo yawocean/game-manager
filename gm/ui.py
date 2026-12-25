@@ -1,5 +1,5 @@
 """Local web app over the harness. Binds 127.0.0.1; every request needs the launch token."""
-import base64, json, os, re, secrets, shutil, subprocess, threading, webbrowser
+import base64, json, os, re, secrets, shutil, signal, subprocess, threading, time, webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -13,7 +13,31 @@ WEB = Path(__file__).with_name("web")
 TYPES = {".html": "text/html; charset=utf-8", ".css": "text/css", ".js": "text/javascript",
          ".svg": "image/svg+xml"}
 CSP = ("default-src 'self'; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; "
-       "script-src 'self'; frame-ancestors 'none'")
+       "script-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+TERMINAL_TIMEOUT = 120
+
+
+def tracked(repo):
+    """Tracked files as git stores them; -z keeps non-ASCII names unquoted."""
+    return [f for f in git(repo, "ls-files", "-z").split("\0") if f]
+
+
+def terminal(command, cwd):
+    """One owner command. A timeout ends everything it started, not only the shell."""
+    env = {k: v for k, v in os.environ.items() if k not in claude.API_KEY_VARS}
+    group = {"start_new_session": True} if os.name == "posix" else {}
+    p = subprocess.Popen(command, shell=True, cwd=cwd, env=env, text=True, errors="replace",
+                         stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **group)
+    try:
+        out, _ = p.communicate(timeout=TERMINAL_TIMEOUT)
+        return {"output": out[-50_000:], "code": p.returncode}
+    except subprocess.TimeoutExpired:
+        if os.name == "posix":
+            os.killpg(p.pid, signal.SIGKILL)
+        else:
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(p.pid)], capture_output=True)
+        out, _ = p.communicate()
+        return {"output": f"{out[-50_000:]}\n(stopped after {TERMINAL_TIMEOUT}s)\n", "code": -1}
 
 
 class App:
@@ -22,10 +46,13 @@ class App:
         self.store = Store(repo)
         self.schedules = Schedules(self.store)
         self.browser = Browser(self.store.dir / "browser-profile")
-        self._account = None
+        self._account, self._account_at = None, 0.0
 
     def account(self):
-        if self._account is None:
+        # keep asking while signed out, so signing in shows up without a restart
+        stale = not (self._account or {}).get("loggedIn") and time.time() - self._account_at > 60
+        if self._account is None or stale:
+            self._account_at = time.time()
             try:
                 out = subprocess.run([claude.binary(), "auth", "status"], capture_output=True,
                                      text=True, timeout=15).stdout
@@ -47,7 +74,7 @@ class App:
         if path == "/api/boot":
             c = cfg()
             tokens = sum(r["input_tokens"] + r["output_tokens"] for r in claude.usage(c.state).values())
-            return {"repos": self.store.listing(), "account": self.account(),
+            return {"repos": self.store.listing(), "repo": repo(), "account": self.account(),
                     "models": {k: {"label": m["label"], "id": m.get("id", ""), "effort": m["effort"]}
                                for k, m in c["models"].items()},
                     "limit": claude.LAST_LIMIT, "tokens": tokens,
@@ -60,25 +87,32 @@ class App:
             needle = q.get("q", "").lower()
             return {"sessions": self.store.search(needle),
                     "pages": [{"id": i, "title": p["title"]} for i, p in found.items()
-                              if needle and needle in p["path"].read_text().lower()][:20]}
+                              if needle and needle in p["path"].read_text(errors="replace").lower()][:20]}
         if path == "/api/graph":
             return brain.graph(repo())
         if path == "/api/page":
             page = brain.pages(repo()).get(q.get("id", ""))  # ids only: no path traversal
-            return {"text": page["path"].read_text() if page else "(no page yet)"}
+            return {"text": page["path"].read_text(errors="replace") if page else "(no page yet)"}
         if path == "/api/files":
-            return {"files": git(repo(), "ls-files").splitlines()[:2000]}
+            return {"files": tracked(repo())[:2000]}
         if path == "/api/file":
             name = q.get("path", "")
-            if name not in git(repo(), "ls-files").splitlines():
+            if name not in tracked(repo()):
                 raise PermissionError("not a tracked file")
             target = Path(repo()) / name
-            if target.is_symlink():
-                raise PermissionError("symlink")
+            if target.is_symlink() or not target.resolve().is_relative_to(Path(repo()).resolve()):
+                raise PermissionError("symlink")  # the file, or a folder above it
             data = target.read_bytes()[:200_000]
             return {"text": "(binary file)" if b"\0" in data else data.decode(errors="replace")}
+        if path == "/api/branches":
+            names = git(repo(), "for-each-ref", "--sort=committerdate", "--format=%(refname:short)",
+                        "refs/heads/gm").splitlines()
+            return {"current": git(repo(), "branch", "--show-current") or "a detached commit", "target": "main",
+                    "dirty": bool(git(repo(), "status", "--porcelain", "--untracked-files=no")),
+                    "branches": names}
         if path == "/api/diff":
-            branches = git(repo(), "branch", "--list", "gm/*", "--format=%(refname:short)").splitlines()
+            branches = git(repo(), "for-each-ref", "--sort=committerdate", "--format=%(refname:short)",
+                           "refs/heads/gm").splitlines()
             ref = q.get("ref", "")
             if ref and ref not in branches:
                 raise PermissionError("unknown branch")
@@ -155,6 +189,9 @@ class App:
                 meta["brain"] = a["brain"]
             if "auto" in a:
                 meta["auto"] = bool(a["auto"])
+                harness = store.get(a["session"]).harness
+                if harness:  # turning it off must also hold for the turn already running
+                    harness.auto = meta["auto"]
             if a.get("effort") in ("low", "medium", "high", "xhigh", "max"):
                 meta.setdefault("lead", {})["effort"] = a["effort"]
             if a.get("model"):
@@ -168,7 +205,7 @@ class App:
         elif name == "add_repo":
             return {"path": store.add_repo(a["path"])}
         elif name == "pause_all":
-            for repo in store.settings["repos"]:
+            for repo in store.repos():
                 scheduler.from_config(config.load(repo)).pause_all(bool(a["paused"]))
         elif name == "schedule_save":
             return self.schedules.save(a)
@@ -181,16 +218,14 @@ class App:
             fname = re.sub(r"[^\w.-]", "-", Path(str(a["name"])).name).lstrip(".") or "file"
             dest = repo / ".gm" / "uploads" / fname
             dest.parent.mkdir(parents=True, exist_ok=True)
-            dest.write_bytes(base64.b64decode(a["data"]))
+            data, n = base64.b64decode(a["data"]), 1
+            while dest.exists() and dest.read_bytes() != data:  # an earlier message may point at it
+                n += 1
+                dest = dest.with_name(f"{Path(fname).stem}-{n}{Path(fname).suffix}")
+            dest.write_bytes(data)
             return {"path": str(dest)}
         elif name == "terminal":
-            env = {k: v for k, v in os.environ.items() if k not in claude.API_KEY_VARS}
-            try:
-                p = subprocess.run(str(a["command"]), shell=True, cwd=store.repo(a.get("repo")), env=env,
-                                   capture_output=True, text=True, errors="replace", timeout=120)
-            except subprocess.TimeoutExpired:
-                return {"output": "(stopped after 120s)", "code": -1}
-            return {"output": (p.stdout + p.stderr)[-50_000:], "code": p.returncode}
+            return terminal(str(a["command"]), store.repo(a.get("repo")))
         elif name == "browser":
             args = {k: v for k, v in a.items() if k != "op"}
             return self.browser.call(a["op"], **args)
@@ -259,7 +294,7 @@ def handler(app):
     return Handler
 
 
-def serve(repo, port=8765, open_browser=True, window=False):
+def serve(repo, port=8765, open_browser=True, window=False, talk=False):
     app = App(repo)
     server = ThreadingHTTPServer(("127.0.0.1", port), handler(app))
     app.browser.blocked_port = server.server_port
@@ -277,6 +312,12 @@ def serve(repo, port=8765, open_browser=True, window=False):
     elif open_browser:
         webbrowser.open(url)
     try:
+        if talk:
+            from . import voice
+            overlay = voice.start(app)  # tkinter needs the main thread, so the server moves off it
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            print(f"Hold {voice.keys()['talk']} to talk.", flush=True)
+            return overlay.run()
         server.serve_forever()
     except KeyboardInterrupt:
         return 0
