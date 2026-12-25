@@ -140,10 +140,14 @@ def test_overlay_yak_is_small_and_stands_on_the_taskbar(screen):
 def test_overlay_moods_and_bubble(screen):
     screen.rows = [("Reef", "working")]
     screen.run_for(0.2)
-    assert screen.yak.state == "work" and screen.canvas.tags.count("agent") == 3
+    assert screen.yak.state == "work" and screen.cursors["agent 0"][0].picture is not None
     screen.post(listening=True)
     screen.run_for(0.5)
-    assert screen.yak.state == "listen" and screen.words[0] == "listening" and "me" in screen.canvas.tags
+    assert screen.yak.state == "listen" and screen.words[0] == "listening" and screen.cursors["yak"][0].picture is not None
+    before = screen.cursors["yak"][0].place
+    screen.mouse = (300, 300)
+    screen.run_for(0.2)
+    assert screen.cursors["yak"][0].place == before  # it never follows your pointer
     screen.post(listening=False, heard="how is it going")
     screen.run_for(0.2)
     assert screen.yak.state == "think" and screen.words[0] == "thinking"

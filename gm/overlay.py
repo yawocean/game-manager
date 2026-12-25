@@ -3,10 +3,9 @@ busy agent. The yak and its bubble have windows of their own, for smooth edges. 
 own only while you are in another window."""
 import math, queue, time
 
-from . import bubble, config, ink, layered, pet, scheduler
+from . import bubble, config, cursors, ink, layered, pet, scheduler
 
 CLEAR = "#010203"  # this colour is see-through
-COLORS = ("#4c9dff", "#35d07f", "#ffb020", "#c084fc", "#f87171", "#22d3ee")
 
 
 def agents(app):
@@ -79,6 +78,34 @@ class Overlay:
         self.pet_window, self.bubble_window, self.area = pet_window, bubble_window, area
         self.last, self.busy_at, self.feeling, self.feel_until = time.time(), time.time(), None, 0
         self.alpha, self.pop, self.pop_v, self.words = 1.0, 0.0, 0.0, None
+        # cursor windows are made as they are needed, one per agent and one for Yak
+        self.make, self.cursors, self.goal, self.goal_until = type(pet_window), {}, None, 0
+
+    def paint_cursors(self, now):
+        s, scale = self.state, self.scale
+        _, _, right, bottom = self.area
+        want = {}
+        acting = now < self.goal_until
+        if acting or s["listening"] or now < self.talk_until:  # at its work, else resting by the yak
+            x, y = self.goal if acting else (right - 250 * scale, bottom - 150 * scale)
+            want["yak"] = ("Yak", cursors.YAK, x, y)
+        for i, (label, state) in enumerate(self.rows[:6]):
+            color = "#ffb020" if state == "waiting" else cursors.COLORS[i % len(cursors.COLORS)]
+            want[f"agent {i}"] = (f"{label[:22]} · {state}", color, self.w - 280 * scale + 16 * math.sin(now * 1.3 + i * 2),
+                                  (90 + i * 62) * scale + 10 * math.cos(now * 1.7 + i))
+        for key, (label, color, x, y) in want.items():
+            if key not in self.cursors:
+                start = (right - 250 * scale, bottom - 150 * scale) if key == "yak" else (x, y)
+                self.cursors[key] = (self.make(), cursors.Flight(*start))
+            window, flight = self.cursors[key]
+            if key == "yak":
+                flight.to(x, y, now)
+                x, y = flight.at(now)
+            image, tip = cursors.picture(label, color, scale)
+            window.show(image, x - tip, y - tip)
+        for key, (window, _) in self.cursors.items():
+            if key not in want:
+                window.hide()
 
     def post(self, **change):
         """Safe from any thread."""
@@ -155,6 +182,9 @@ class Overlay:
             if "draw" in change:
                 ink.draw(self.canvas, change.pop("draw"), self.root)
                 continue
+            if "point" in change:  # where Yak is about to click
+                self.goal, self.goal_until = change.pop("point"), time.time() + 2.5
+                continue
             if change.get("listening"):
                 change.update(heard="", reply="")
             if change.get("reply"):
@@ -164,27 +194,10 @@ class Overlay:
         if now - self.read_at > 0.5:
             self.rows, self.read_at = agents(self.app), now
             self.watch()
-        c, s = self.canvas, self.state
         step = min(0.1, now - self.last)
         self.paint_yak(now)
         self.paint_bubble(now, step)
-        c.delete("agent")
-        c.delete("me")
-        if s["listening"] or now < self.talk_until:  # Yak's own cursor, beside yours
-            px, py = self.root.winfo_pointerxy()
-            x, y = px + 26, py + 22
-            c.create_polygon(x, y, x, y + 20, x + 5, y + 15, x + 9, y + 23, x + 13, y + 21, x + 9, y + 14,
-                             x + 15, y + 14, fill="#ff9457", outline="white", tags="me")
-            c.create_text(x + 24, y + 22, text="Yak", anchor="w", fill="#ff9457", font=("Segoe UI", 10, "bold"), tags="me")
-        for i, (label, state) in enumerate(self.rows[:6]):
-            color = "#ffb020" if state == "waiting" else COLORS[i % len(COLORS)]
-            x = self.w - 260 + 14 * math.sin(now * 2 + i)
-            y = 90 + i * 56 + 8 * math.cos(now * 3 + i)
-            c.create_polygon(x, y, x, y + 20, x + 5, y + 15, x + 9, y + 23, x + 13, y + 21, x + 9, y + 14,
-                             x + 15, y + 14, fill=color, outline="white", tags="agent")
-            text = c.create_text(x + 24, y + 22, text=f"{label[:28]} · {state}", anchor="w", fill="white",
-                                 font=("Segoe UI", 9), tags="agent")
-            c.tag_lower(c.create_rectangle(c.bbox(text), fill="#1b1d25", outline=color, tags="agent"), text)
+        self.paint_cursors(now)
         self.root.after(max(5, 33 - round((time.time() - now) * 1000)), self.draw)
 
     def run(self):

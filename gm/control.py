@@ -2,7 +2,7 @@
 comes back, and they run at once. The stop key (or the mouse in the top-left corner) ends it.
 
 Only Windows input is real; everything that decides what to do is plain Python and tested."""
-import base64, io, json, re, threading
+import base64, io, json, re, threading, time
 
 from . import osproc
 
@@ -129,13 +129,19 @@ class Desktop:
         self._keys([(c, 0, 0) for c in pressed] + [(c, 0, 2) for c in reversed(pressed)])
 
     def click(self, x, y, button="left", double=False):
+        from ctypes import wintypes
         down, up = (8, 16) if button == "right" else (2, 4)
+        mine = wintypes.POINT()
+        self.user32.GetCursorPos(self.ctypes.byref(mine))
         self.user32.SetCursorPos(int(x), int(y))
         for _ in range(2 if double else 1):
             self.user32.mouse_event(down, 0, 0, 0, 0)
             self.user32.mouse_event(up, 0, 0, 0, 0)
+        time.sleep(0.02)  # let the app read the click where it happened
+        self.user32.SetCursorPos(mine.x, mine.y)  # then your pointer is back where you left it
 
     def scroll(self, dy):
+        # the wheel goes to whatever is under your own pointer
         self.user32.mouse_event(0x800, 0, 0, self.ctypes.c_int(dy * 120), 0)
 
     def at_corner(self):
@@ -167,6 +173,7 @@ class Controller:
                 return False
             kind = a["type"]
             if kind == "click":
+                self.show(point=(a["x"] * scale, a["y"] * scale))  # Yak's own cursor flies there
                 self.desktop.click(a["x"] * scale, a["y"] * scale, a.get("button", "left"), bool(a.get("double")))
                 self.stopped.wait(0.05)  # let the window take focus before typing into it
             elif kind == "type":

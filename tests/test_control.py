@@ -44,7 +44,7 @@ def test_actions_are_scaled_to_the_screen_and_looked_at_once():
     d, drawn = Desktop(), []
     c = control.Controller(d, reply(say="ok", actions=[{"type": "click", "x": 10, "y": 20},
                                     {"type": "draw", "shape": "circle", "x": 5, "y": 5}], done=True),
-                           lambda **k: drawn.append(k["draw"]))
+                           lambda **k: drawn.append(k["draw"]) if "draw" in k else None)
     assert c.run("click it") == "ok"
     assert d.done == [("click", 20.0, 40.0)] and drawn[0]["x"] == 10.0
 
@@ -104,3 +104,16 @@ def test_voice_choice_and_hush(tmp_path, monkeypatch):
     time.sleep(0.2)
     assert [b for b in written if b.strip(bytes(1))] == [b"one", b"two"]
     assert len(written) == 4 and not written[1].strip(bytes(1))  # a pause follows each line
+
+
+def test_yak_points_with_its_own_cursor():
+    from gm import cursors
+    d, shown = Desktop(), []
+    c = control.Controller(d, reply(actions=[{"type": "click", "x": 4, "y": 6}]), lambda **k: shown.append(k))
+    c.run("click it")
+    assert shown == [{"point": (8.0, 12.0)}]
+    flight = cursors.Flight(0, 0)
+    flight.to(100, 50, 10.0)
+    assert flight.at(11.0) == (100, 50)
+    image, tip = cursors.picture("Reef · working", cursors.YAK, 1.0)
+    assert image.mode == "RGBa" and 0 < tip < image.width
