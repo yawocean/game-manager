@@ -81,6 +81,15 @@ function tokens(usage) {
   }));
 }
 
+function countUp(to) {
+  const el = h('strong', {}, `${to}%`);
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return el;
+  const began = performance.now();
+  const tick = now => { const t = Math.min(1, (now - began) / 800); el.textContent = `${Math.round(to * (1 - (1 - t) ** 3))}%`; if (t < 1) requestAnimationFrame(tick); };
+  requestAnimationFrame(tick);
+  return el;
+}
+
 function meter(tasks, usage) {
   const card = h('section', {class: 'meter'}), charts = h('div', {class: 'charts'});
   function draw() {
@@ -107,7 +116,7 @@ function meter(tasks, usage) {
       h('div', {class: 'picks'},
         pick('Measure', Object.entries(METER).map(([k, v]) => [k, v[0]]), by, 'yak.meter.by'),
         by === 'all' ? null : pick('Which', values.map(v => [v, v]), value || '', 'yak.meter.value')),
-      h('div', {class: 'big'}, h('strong', {}, `${percent}%`), h('span', {}, mine.length ? `${counts[0][2]} of ${mine.length} tasks done` : 'No tasks here yet')),
+      h('div', {class: 'big'}, countUp(percent), h('span', {}, mine.length ? `${counts[0][2]} of ${mine.length} tasks done` : 'No tasks here yet')),
       bar,
       h('div', {class: 'legend'}, counts.map(([key, label, n]) => h('span', {}, h('b', {class: key}), `${label} ${n}`))));
     charts.replaceChildren(
@@ -131,6 +140,8 @@ async function dashboardView(body) {
   const d = await get('/api/dashboard', {repo: repo()});
   if (!body.isConnected) return;
   body.classList.add('dashboard');
+  if (Date.now() - (dashboardView.seen || 0) > 4000) { body.classList.add('enter'); setTimeout(() => body.classList.remove('enter'), 1600); }
+  dashboardView.seen = Date.now();
   const reload = async () => { await refresh(); if (S.view === 'dashboard') renderMain(); };
   const reprompt = async (session, preset = '') => {
     const v = await form('Re-prompt', [{name: 'text', label: 'What should it do now?', area: true, value: preset}], 'Send');
