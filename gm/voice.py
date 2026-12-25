@@ -5,7 +5,7 @@ everything else goes to one Claude process kept warm, spoken sentence by sentenc
 Audio is never sent anywhere. Voice never approves a plan or a merge."""
 import json, os, queue, re, subprocess, threading, time
 
-from . import appstate, claude, config, control, osproc, single, speech
+from . import appstate, claude, config, control, osproc, setup, single, speech
 from .util import read_json, write_json
 
 DEFAULT_KEYS = {"talk": "ctrl+alt+space", "stop": "ctrl+alt+esc"}
@@ -159,7 +159,10 @@ class Warm:
 
     def start(self):
         cfg = config.load(self.app.store.repo())
-        model = cfg["models"][self.role].get("id")
+        if self.role == "utility":  # unversioned "Haiku" is never pinned by itself: use the current one
+            model = cfg["models"]["utility"].get("id") or config.ROLES["researcher"]["id"]
+        else:
+            model = setup.ensure(cfg, self.role)["models"][self.role].get("id")
         if not model:
             raise RuntimeError(f"voice needs the {self.role} model: run `yak setup`")
         env = {k: v for k, v in os.environ.items() if k not in claude.API_KEY_VARS}
