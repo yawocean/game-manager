@@ -73,3 +73,22 @@ def test_owner_picks_any_model_and_effort_for_each_role(tmp_path):
         assert (got["id"], got["effort"]) == (model, models.EFFORTS[n])
     with pytest.raises(ValueError):
         app.act("role_model", {"repo": str(repo), "role": "builder", "model": "something-else"})
+
+
+def test_full_access_keeps_the_mcp_servers(tmp_path, monkeypatch):
+    from gm import freedom
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path))
+    (tmp_path / ".claude.json").write_text(json.dumps({"mcpServers": {"Roblox_Studio": {"command": "cmd.exe"}}}))
+    seen = []
+
+    def popen(argv, **_):
+        seen.append(argv)
+        raise OSError("stop here")
+    monkeypatch.setattr(subprocess, "Popen", popen)
+    monkeypatch.setattr(claude.models, "calls_enabled", lambda: True)
+    freedom.switch(True)
+    with pytest.raises(OSError):
+        claude.run("hi", cwd=tmp_path, model="m", effort="low", tools=("Read",), allowed=("Read",),
+                   schema={"type": "object"}, connect=True)
+    assert "--mcp-config" in seen[0] and "bypassPermissions" in seen[0]
+    assert "--tools" not in seen[0] and "--allowedTools" not in seen[0]

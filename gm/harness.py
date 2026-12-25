@@ -59,8 +59,19 @@ class Harness:
             raise RuntimeError(f"{role}: {m['label']} did not answer on your subscription. Pick another model in the bar under the chat box.")
         return m["id"], m["effort"]
 
+    def engine_status(self):
+        """What the Python engine has been doing, so the Lead can answer for its workers."""
+        jobs = list(scheduler.from_config(self.cfg).snapshot()["jobs"].items())[-8:]
+        lines = [f"{name}: {j.get('state')}" for name, j in jobs]
+        lines += [f"needs you: {e['kind']} {e['subject']}: {e['detail'][:200]}"
+                  for e in merge.digest_report(self.cfg)["exceptions"][-4:]]
+        lines += [f"failure: {i['requirement']}: {i['reproduction'][-200:]}"
+                  for i in improve.open_incidents(self.cfg)[-3:]]
+        return "\n".join(lines) or "no worker has run yet"
+
     def lead(self, message):
         model, effort = self.model("lead")
+        message = f"[Engine status, newest last. Worker logs are under .gm/guests/.]\n{self.engine_status()}\n\n{message}"
         where = brain.root(self.cfg.repo).relative_to(self.cfg.repo).as_posix()
         if self.game:
             message = (f"[This session is only for the game '{self.game}'. Its assets go under "

@@ -53,16 +53,16 @@ def run(prompt, *, cwd, model, effort, tools=(), allowed=(), schema=None, resume
     argv = [binary(), "-p", "--output-format", "stream-json", "--verbose",
             "--model", model, "--effort", effort,
             # "user" loads the owner's skills and plugins (and their user settings); never a repo's
-            "--setting-sources", "user" if skills else "", "--strict-mcp-config",
-            "--tools", ",".join([*tools, *(["Skill"] if skills else [])])]
+            "--setting-sources", "user" if skills else "", "--strict-mcp-config"]
+    full = connect and freedom.on()  # every built-in tool, and no allow list to be held to
+    if not full:
+        argv += ["--tools", ",".join([*tools, *(["Skill"] if skills else [])])]
     extra, connected = mcp.arguments(cwd) if connect else ([], [])
     argv += extra
-    if allowed or connected:
+    if (allowed or connected) and not full:
         argv += ["--allowedTools", ",".join([*allowed, *connected, *(["Skill"] if skills else [])]),
                  "--permission-mode", "acceptEdits"]
-    if connect and freedom.on():
-        at = argv.index("--tools")
-        del argv[at:]  # every built-in tool, and no allow list to be held to
+    if full:
         argv += ["--permission-mode", "bypassPermissions"]
         system = f"{system}\n\n{freedom.NOTE}" if system else freedom.NOTE
     if schema:
