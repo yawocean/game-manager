@@ -26,7 +26,7 @@ def main():
     r = claude.run(prompt, cwd=".", model=role["id"], effort=role["effort"], system=SYSTEM,
                    tools=("Read", "Write", "Edit", "Glob", "Grep", "Bash"),
                    allowed=("Read", "Glob", "Grep", f"Bash({prefix}:*)", "Bash(rm -r scratch:*)"),
-                   on_event=progress, ledger=cfg.state / "usage.jsonl", role=brief["role"])
+                   on_event=progress, skills=True, ledger=cfg.state / "usage.jsonl", role=brief["role"])
     print(r.text or r.error)
     return 0 if r.ok else 1
 

@@ -1,5 +1,5 @@
 """The app: one chat with the Lead. The Lead proposes a plan; this Python executes it."""
-import json, re, shutil, sys, tempfile, time
+import contextlib, json, re, shutil, sys, tempfile, time
 from pathlib import Path
 
 from . import brain, claude, config, contracts, evidence, improve, incidents, merge, pool, scheduler
@@ -42,6 +42,8 @@ class Harness:
         self.ask, self.say = ask, say
         self.auto = False
         self.last_reply = ""
+        self.jobs = []                        # branches of the job in flight, for Stop
+        self.lock = contextlib.nullcontext()  # the app serializes jobs per repo
         self.session = read_json(self.cfg.state / "lead.json", {}).get("session")
 
     # -- chat -------------------------------------------------------------------------------
@@ -59,7 +61,7 @@ class Harness:
 
         r = claude.run(message, cwd=self.cfg.repo, model=model, effort=effort, system=LEAD_SYSTEM,
                        tools=("Read", "Glob", "Grep"), allowed=("Read", "Glob", "Grep"),
-                       schema=LEAD_SCHEMA, resume=self.session, on_event=show,
+                       schema=LEAD_SCHEMA, resume=self.session, on_event=show, skills=True,
                        ledger=self.cfg.state / "usage.jsonl", role="lead")
         if not r.ok or not r.data:
             raise RuntimeError(r.error or "Lead returned no structured answer")
@@ -86,7 +88,8 @@ class Harness:
             self.say(f"  [{t.id}] {t.role} writes {', '.join(t.owned_paths)}\n      proof: {'; '.join(t.criteria)}")
         if not self.auto and self.ask("Run this plan? [y/N] ").strip().lower() != "y":
             return None
-        outcome = self.execute(answer["job"], answer["recipe"], tasks)
+        with self.lock:
+            outcome = self.execute(answer["job"], answer["recipe"], tasks)
         try:
             brain.record_job(self.cfg.repo, f"{answer['job']}-{int(time.time()) % 100000}",
                              answer["recipe"], tasks, outcome)
@@ -113,6 +116,7 @@ class Harness:
         write_json(self.cfg.state / "plans" / f"{job}.json",
                    {"recipe": recipe, "tasks": [t.__dict__ for t in tasks]})
         sched = scheduler.from_config(self.cfg)
+        self.jobs = [f"gm/{job}/{t.id}" for t in tasks]
         base = worktrees.pin_base(self.cfg.repo)
         try:
             res = pool.dispatch(self.cfg, sched, job, tasks, base, say=self.say)
@@ -162,7 +166,7 @@ class Harness:
                  for i in pending]
         r = claude.run(f"Incidents:\n{json.dumps(brief, indent=2)}", cwd=wt, model=model,
                        effort=effort, system=FIX_SYSTEM, tools=("Read", "Write", "Edit", "Glob", "Grep"),
-                       allowed=("Read", "Glob", "Grep"), schema=FIX_SCHEMA,
+                       allowed=("Read", "Glob", "Grep"), schema=FIX_SCHEMA, skills=True,
                        ledger=self.cfg.state / "usage.jsonl", role="workflow")
         if not r.ok or not r.data:
             raise RuntimeError(r.error or "no structured answer")

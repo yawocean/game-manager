@@ -47,7 +47,8 @@ def main(argv=None):
     cmd("setup", "check which models your subscription serves; consent for workers")
     cmd("chat", "the harness: one chat with the Lead")
     cmd("ui", "the harness as a local web app with the second-brain graph",
-        a("--port", type=int, default=8765), a("--no-browser", action="store_true"))
+        a("--port", type=int, default=8765), a("--no-browser", action="store_true"),
+        a("--window", action="store_true", help="open as its own app window"))
     cmd("brain", "second brain", a("action", choices=["lint", "index", "graph"]))
     cmd("demo", "run the acceptance demo in a fresh sandbox", a("dir"))
     args = ap.parse_args(argv)
@@ -69,7 +70,7 @@ def main(argv=None):
         return Harness(args.repo).repl()
     if args.cmd == "ui":
         from . import ui
-        return ui.serve(args.repo, args.port, not args.no_browser)
+        return ui.serve(args.repo, args.port, not args.no_browser, args.window)
     if args.cmd == "brain":
         from . import brain
         if args.action == "index":

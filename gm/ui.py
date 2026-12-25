@@ -1,57 +1,185 @@
-"""Local web app over the same Harness: chat, second-brain graph, status. 127.0.0.1 only."""
-import json, queue, secrets, threading, webbrowser
+"""Local web app over the harness. Binds 127.0.0.1; every request needs the launch token."""
+import base64, json, os, re, secrets, shutil, subprocess, threading, webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
-from . import brain, claude, improve, scheduler
-from .harness import Harness
+from . import brain, claude, config, improve, merge, scheduler, side, skills
+from .appstate import Schedules, Store
+from .browser import Browser, normalize
+from .util import git, read_json
 
-PAGE = Path(__file__).with_name("ui.html")
+WEB = Path(__file__).with_name("web")
+TYPES = {".html": "text/html; charset=utf-8", ".css": "text/css", ".js": "text/javascript",
+         ".svg": "image/svg+xml"}
+CSP = ("default-src 'self'; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; "
+       "script-src 'self'; frame-ancestors 'none'")
 
 
 class App:
     def __init__(self, repo):
-        self.events, self.inbox, self.answers = [], queue.Queue(), queue.Queue()
         self.token = secrets.token_urlsafe(16)
-        self.waiting = False
-        self.harness = Harness(repo, ask=self.ask, say=self.say)
-        threading.Thread(target=self.work, daemon=True).start()
+        self.store = Store(repo)
+        self.schedules = Schedules(self.store)
+        self.browser = Browser(self.store.dir / "browser-profile")
+        self._account = None
 
-    def add(self, kind, text):
-        self.events.append({"kind": kind, "text": str(text)})
+    def account(self):
+        if self._account is None:
+            try:
+                out = subprocess.run([claude.binary(), "auth", "status"], capture_output=True,
+                                     text=True, timeout=15).stdout
+                d = json.loads(out)
+                self._account = {"loggedIn": d.get("loggedIn"), "name": d.get("email") or "Signed in",
+                                 "plan": d.get("subscriptionType") or d.get("authMethod", "")}
+            except Exception:
+                self._account = {"loggedIn": False, "name": "Not signed in", "plan": "run claude /login"}
+        return self._account
 
-    def say(self, text):
-        self.add("gm", text)
+    # ---- reads --------------------------------------------------------------------------
+    def get(self, path, q):
+        repo = lambda: self.store.repo(q.get("repo"))
+        cfg = lambda: config.load(repo())
+        if path == "/api/boot":
+            c = cfg()
+            tokens = sum(r["input_tokens"] + r["output_tokens"] for r in claude.usage(c.state).values())
+            return {"repos": self.store.listing(), "account": self.account(),
+                    "models": {k: {"label": m["label"], "id": m.get("id", ""), "effort": m["effort"]}
+                               for k, m in c["models"].items()},
+                    "limit": claude.LAST_LIMIT, "tokens": tokens,
+                    "failures": len(improve.open_incidents(c)), "schedules": self.schedules.all()}
+        if path == "/api/events":
+            runner = self.store.get(q["session"])
+            return {"events": runner.meta["events"][int(q.get("since", 0)):], "status": runner.status()}
+        if path == "/api/search":
+            found = brain.pages(repo())
+            needle = q.get("q", "").lower()
+            return {"sessions": self.store.search(needle),
+                    "pages": [{"id": i, "title": p["title"]} for i, p in found.items()
+                              if needle and needle in p["path"].read_text().lower()][:20]}
+        if path == "/api/graph":
+            return brain.graph(repo())
+        if path == "/api/page":
+            page = brain.pages(repo()).get(q.get("id", ""))  # ids only: no path traversal
+            return {"text": page["path"].read_text() if page else "(no page yet)"}
+        if path == "/api/files":
+            return {"files": git(repo(), "ls-files").splitlines()[:2000]}
+        if path == "/api/file":
+            name = q.get("path", "")
+            if name not in git(repo(), "ls-files").splitlines():
+                raise PermissionError("not a tracked file")
+            target = Path(repo()) / name
+            if target.is_symlink():
+                raise PermissionError("symlink")
+            data = target.read_bytes()[:200_000]
+            return {"text": "(binary file)" if b"\0" in data else data.decode(errors="replace")}
+        if path == "/api/diff":
+            branches = git(repo(), "branch", "--list", "gm/*", "--format=%(refname:short)").splitlines()
+            ref = q.get("ref", "")
+            if ref and ref not in branches:
+                raise PermissionError("unknown branch")
+            text = git(repo(), "diff", f"main...{ref}" if ref else "HEAD")
+            return {"branches": branches[-60:], "text": text[:200_000] or "(no changes)"}
+        if path == "/api/evidence":
+            root = cfg().state / "evidence"
+            rows = []
+            for d in sorted(root.glob("*"), key=os.path.getmtime, reverse=True)[:20] if root.is_dir() else []:
+                p = read_json(d / "packet.json")
+                if p:
+                    rows.append({"name": d.name, "task": p["task"], "verdict": p["verdict"],
+                                 "preview": (d / "preview.png").is_file()})
+            return {"packets": rows}
+        if path == "/api/packet":
+            name = q.get("name", "")
+            if not re.fullmatch(r"[\w-]+", name):
+                raise PermissionError("bad name")
+            d = cfg().state / "evidence" / name
+            png = d / "preview.png"
+            return {"summary": (d / "summary.md").read_text(),
+                    "preview": base64.b64encode(png.read_bytes()).decode() if png.is_file() else ""}
+        if path == "/api/agents":
+            return {"agents": sorted(side.worktrees(repo()))}
+        if path == "/api/skills":
+            return {"skills": skills.installed(repo())}
+        if path == "/api/plugins":
+            c = cfg()
+            return {"recipes": sorted(p.stem for p in (c.repo / "recipes").glob("*.json")),
+                    "rules": sorted(p.stem for p in (c.repo / "rules").glob("*.json")),
+                    "lessons": improve.pitfalls(c.repo)}
+        if path == "/api/state":
+            c = cfg()
+            return {"jobs": scheduler.from_config(c).snapshot()["jobs"], "usage": claude.usage(c.state),
+                    "digest": merge.digest_report(c), "improve": improve.report(c),
+                    "lint": brain.lint(c.repo)}
+        raise KeyError(path)
 
-    def ask(self, question):
-        self.add("ask", question.strip())
-        self.waiting = True
-        answer = self.answers.get()
-        self.waiting = False
-        return answer
-
-    def work(self):
-        while True:  # one job at a time, same as the terminal
-            line = self.inbox.get()
-            self.add("busy", "1")
-            self.harness.handle(line)
-            self.add("busy", "0")
-
-    def send(self, text):
-        self.add("you", text)
-        if self.waiting:
-            self.answers.put(text)
-        elif text.split()[0] in ("/stop", "/pause", "/resume"):
-            self.harness.handle(text)  # control must work while a job runs
+    # ---- actions ------------------------------------------------------------------------
+    def act(self, name, a):
+        store = self.store
+        if name == "new_session":
+            return {"id": store.new_session(a.get("repo"))}
+        if name == "send":
+            text = str(a["text"]).strip()
+            if text:
+                store.get(a["session"]).send(text)
+        elif name == "side_chat":
+            parent = store.get(a["session"]).meta
+            agent = a.get("agent") or None
+            if agent and agent not in side.worktrees(parent["repo"]):
+                raise ValueError("no worker checkout for that branch")
+            title = "Talk: " + (agent.removeprefix("gm/") if agent else parent["title"])
+            return {"id": store.new_session(parent["repo"], title[:60], parent=parent.get("parent") or parent["id"],
+                                            agent=agent)}
+        elif name == "stop":
+            store.get(a["session"]).stop()
+        elif name in ("rename", "settings"):
+            meta = store.get(a["session"]).meta
+            if name == "rename" and str(a["title"]).strip():
+                meta["title"] = str(a["title"]).strip()[:60]
+            if "auto" in a:
+                meta["auto"] = bool(a["auto"])
+            if a.get("effort") in ("low", "medium", "high", "xhigh", "max"):
+                meta.setdefault("lead", {})["effort"] = a["effort"]
+            if a.get("model"):
+                known = {m.get("id") for m in config.load(meta["repo"])["models"].values()}
+                if a["model"] not in known:
+                    raise ValueError("model was not verified by gm setup")
+                meta.setdefault("lead", {})["id"] = a["model"]
+            store.save(meta)
+        elif name == "delete":
+            store.delete(a["session"])
+        elif name == "add_repo":
+            return {"path": store.add_repo(a["path"])}
+        elif name == "pause_all":
+            for repo in store.settings["repos"]:
+                scheduler.from_config(config.load(repo)).pause_all(bool(a["paused"]))
+        elif name == "schedule_save":
+            return self.schedules.save(a)
+        elif name == "schedule_delete":
+            self.schedules.delete(a["id"])
+        elif name == "schedule_run":
+            return {"id": self.schedules.run(a["id"])}
+        elif name == "upload":
+            repo = Path(store.repo(a.get("repo")))
+            fname = re.sub(r"[^\w.-]", "-", Path(str(a["name"])).name).lstrip(".") or "file"
+            dest = repo / ".gm" / "uploads" / fname
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(base64.b64decode(a["data"]))
+            return {"path": str(dest)}
+        elif name == "terminal":
+            env = {k: v for k, v in os.environ.items() if k not in claude.API_KEY_VARS}
+            try:
+                p = subprocess.run(str(a["command"]), shell=True, cwd=store.repo(a.get("repo")), env=env,
+                                   capture_output=True, text=True, errors="replace", timeout=120)
+            except subprocess.TimeoutExpired:
+                return {"output": "(stopped after 120s)", "code": -1}
+            return {"output": (p.stdout + p.stderr)[-50_000:], "code": p.returncode}
+        elif name == "browser":
+            args = {k: v for k, v in a.items() if k != "op"}
+            return self.browser.call(a["op"], **args)
         else:
-            self.inbox.put(text)
-
-    def state(self):
-        cfg = self.harness.cfg
-        jobs = scheduler.from_config(cfg).snapshot()["jobs"]
-        return {"jobs": {k: j["state"] for k, j in list(jobs.items())[-8:]},
-                "failures": len(improve.open_incidents(cfg)), "usage": claude.usage(cfg.state),
-                "lint": brain.lint(cfg.repo)}
+            raise KeyError(name)
+        return {"ok": True}
 
 
 def handler(app):
@@ -60,58 +188,76 @@ def handler(app):
             pass
 
         def reply(self, code, body, kind="application/json"):
-            data = body if isinstance(body, bytes) else json.dumps(body).encode()
+            data = body if isinstance(body, bytes) else json.dumps(body, default=str).encode()
             self.send_response(code)
-            self.send_header("Content-Type", kind)
-            self.send_header("Content-Length", str(len(data)))
-            self.send_header("Cache-Control", "no-store")
-            self.send_header("Content-Security-Policy",
-                             "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'")
+            for k, v in (("Content-Type", kind), ("Content-Length", str(len(data))),
+                         ("Cache-Control", "no-store"), ("Content-Security-Policy", CSP),
+                         ("Referrer-Policy", "no-referrer"), ("X-Content-Type-Options", "nosniff")):
+                self.send_header(k, v)
             self.end_headers()
             self.wfile.write(data)
 
+        def local(self):
+            host = (self.headers.get("Host") or "").rsplit(":", 1)[0]  # blocks DNS rebinding
+            return host in ("127.0.0.1", "localhost")
+
         def allowed(self, token):
-            host = (self.headers.get("Host") or "").split(":")[0]  # blocks DNS rebinding
-            return host in ("127.0.0.1", "localhost") and secrets.compare_digest(token or "", app.token)
+            return self.local() and secrets.compare_digest((token or "").encode(), app.token.encode())
+
+        def run(self, fn):
+            try:
+                out = fn()
+                if isinstance(out, bytes):
+                    return self.reply(200, out, "image/jpeg")
+                self.reply(200, out)
+            except PermissionError as e:
+                self.reply(403, {"error": str(e)})
+            except KeyError:
+                self.reply(404, {"error": "not found"})
+            except Exception as e:
+                self.reply(400, {"error": str(e)})
 
         def do_GET(self):
-            path, _, query = self.path.partition("?")
-            args = dict(p.split("=", 1) for p in query.split("&") if "=" in p)
-            if path == "/":
-                if not self.allowed(args.get("t")):
+            url = urlsplit(self.path)
+            q = {k: v[0] for k, v in parse_qs(url.query).items()}
+            if url.path == "/":
+                if not self.allowed(q.get("t")):
                     return self.reply(403, {"error": "open the URL printed by `gm ui`"})
-                return self.reply(200, PAGE.read_bytes(), "text/html; charset=utf-8")
+                return self.reply(200, (WEB / "index.html").read_bytes(), TYPES[".html"])
+            if url.path in ("/style.css", "/app.js", "/logo.svg") and self.local():  # static, holds no secrets
+                f = WEB / url.path[1:]
+                return self.reply(200, f.read_bytes(), TYPES[f.suffix])
             if not self.allowed(self.headers.get("X-Token")):
                 return self.reply(403, {"error": "forbidden"})
-            repo = app.harness.cfg.repo
-            if path == "/api/events":
-                return self.reply(200, app.events[int(args.get("since", 0)):])
-            if path == "/api/graph":
-                return self.reply(200, brain.graph(repo))
-            if path == "/api/page":
-                page = brain.pages(repo).get(args.get("id", ""))  # ids only: no path traversal
-                return self.reply(200, {"text": page["path"].read_text() if page else "(no page yet)"})
-            if path == "/api/state":
-                return self.reply(200, app.state())
-            self.reply(404, {"error": "not found"})
+            self.run(lambda: app.get(url.path, q))
 
         def do_POST(self):
-            if self.path != "/api/send" or not self.allowed(self.headers.get("X-Token")):
+            if not self.allowed(self.headers.get("X-Token")):
                 return self.reply(403, {"error": "forbidden"})
             size = int(self.headers.get("Content-Length") or 0)
-            text = str(json.loads(self.rfile.read(min(size, 100_000)))["text"]).strip()
-            if text:
-                app.send(text)
-            self.reply(200, {"ok": True})
+            if size > 15_000_000:
+                return self.reply(413, {"error": "too large"})
+            name = urlsplit(self.path).path.removeprefix("/api/")
+            self.run(lambda: app.act(name, json.loads(self.rfile.read(size) or b"{}")))
     return Handler
 
 
-def serve(repo, port=8765, open_browser=True):
+def serve(repo, port=8765, open_browser=True, window=False):
     app = App(repo)
     server = ThreadingHTTPServer(("127.0.0.1", port), handler(app))
+    app.browser.blocked_port = server.server_port
+    threading.Thread(target=app.schedules.loop, daemon=True).start()
     url = f"http://127.0.0.1:{server.server_port}/?t={app.token}"
-    print(f"gm app: {url}\nCtrl-C to quit")
-    if open_browser:
+    print(f"Yak: {url}\nCtrl-C to quit", flush=True)
+    if window:
+        chrome = next((c for c in ("google-chrome", "chromium", "microsoft-edge",
+                                   "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
+                       if shutil.which(c)), None)
+        if chrome:
+            subprocess.Popen([chrome, f"--app={url}"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        else:
+            webbrowser.open(url)
+    elif open_browser:
         webbrowser.open(url)
     try:
         server.serve_forever()

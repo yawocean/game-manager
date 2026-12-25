@@ -1,13 +1,17 @@
 """Run one headless Claude Code turn on the owner's subscription login.
 
 API key variables are removed, so a stray key can never silently switch billing to the API."""
-import json, os, subprocess, time
+import json, os, subprocess, threading, time
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import models
 
 API_KEY_VARS = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")
+
+
+LIVE = {}         # thread id -> running CLI process, so a Stop button can end it
+LAST_LIMIT = {}   # last rate-limit event the CLI reported
 
 
 class UsageLimit(RuntimeError):
@@ -32,15 +36,17 @@ def binary():
 
 
 def run(prompt, *, cwd, model, effort, tools=(), allowed=(), schema=None, resume=None, system=None,
-        on_event=None, ledger=None, role="", verify_model=True, timeout=1800):
+        on_event=None, ledger=None, role="", verify_model=True, timeout=1800, skills=False):
     if not models.calls_enabled():
         raise models.ModelCallsDisabled("model calls are disabled")
     argv = [binary(), "-p", "--output-format", "stream-json", "--verbose",
             "--model", model, "--effort", effort,
-            "--setting-sources", "", "--strict-mcp-config",   # no inherited hooks or connectors
-            "--tools", ",".join(tools)]
+            # "user" loads the owner's skills and plugins (and their user settings); never a repo's
+            "--setting-sources", "user" if skills else "", "--strict-mcp-config",
+            "--tools", ",".join([*tools, *(["Skill"] if skills else [])])]
     if allowed:
-        argv += ["--allowedTools", ",".join(allowed), "--permission-mode", "acceptEdits"]
+        argv += ["--allowedTools", ",".join([*allowed, *(["Skill"] if skills else [])]),
+                 "--permission-mode", "acceptEdits"]
     if schema:
         argv += ["--json-schema", json.dumps(schema)]
     if resume:
@@ -51,7 +57,7 @@ def run(prompt, *, cwd, model, effort, tools=(), allowed=(), schema=None, resume
     out, t0 = Result(), time.time()
     proc = subprocess.Popen(argv, cwd=cwd, env=env, text=True, stdin=subprocess.PIPE,
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    import threading
+    LIVE[threading.get_ident()] = proc
     killer = threading.Timer(timeout, proc.kill)
     killer.start()
     limited, noise = False, []
@@ -73,7 +79,8 @@ def run(prompt, *, cwd, model, effort, tools=(), allowed=(), schema=None, resume
                     out.error = f"asked for {model}, CLI would serve {out.served}: not substituting"
                     break
             elif kind == "rate_limit_event":
-                limited = (e.get("rate_limit_info") or {}).get("status") == "rejected"
+                LAST_LIMIT.update(e.get("rate_limit_info") or {})
+                limited = LAST_LIMIT.get("status") == "rejected"
             elif kind == "assistant" and on_event:
                 for block in e.get("message", {}).get("content", []):
                     if block.get("type") == "tool_use":
@@ -88,6 +95,7 @@ def run(prompt, *, cwd, model, effort, tools=(), allowed=(), schema=None, resume
         proc.wait()
     finally:
         killer.cancel()
+        LIVE.pop(threading.get_ident(), None)
         if proc.poll() is None:
             proc.kill()
     out.seconds = time.time() - t0
@@ -102,6 +110,12 @@ def run(prompt, *, cwd, model, effort, tools=(), allowed=(), schema=None, resume
     if not out.ok and (limited or "usage limit" in out.error.lower()):
         raise UsageLimit(out.error)
     return out
+
+
+def cancel(thread_id):
+    proc = LIVE.get(thread_id)
+    if proc and proc.poll() is None:
+        proc.kill()
 
 
 def usage(state):

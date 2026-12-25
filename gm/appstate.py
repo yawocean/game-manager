@@ -1,0 +1,289 @@
+"""What the app remembers: repos, sessions, scheduled tasks. Plain JSON under ~/.config/gm."""
+import os, re, secrets, shutil, subprocess, threading, time
+from pathlib import Path
+
+from . import claude, config, scheduler, side
+from .harness import Harness
+from .util import read_json, write_json
+
+
+def home():
+    return Path(os.environ.get("GM_HOME") or Path.home() / ".config" / "gm")
+
+
+class RepoLock:
+    """Held while a job runs; released while waiting for the owner so other sessions can work."""
+
+    def __init__(self, lock):
+        self.lock, self.held = lock, False
+
+    def __enter__(self):
+        self.lock.acquire()
+        self.held = True
+
+    def __exit__(self, *_):
+        self.held = False
+        self.lock.release()
+
+
+class Runner:
+    """One session: its own Harness, its own thread, its own approval queue."""
+
+    def __init__(self, store, meta):
+        self.store, self.meta = store, meta
+        self.pending, self.busy, self.question = [], False, None
+        self.cond = threading.Condition()
+        self.harness, self.thread = None, None
+
+    def add(self, kind, text):
+        with self.store.lock:
+            self.meta["events"].append({"kind": kind, "text": str(text), "t": time.time()})
+            self.meta["updated"] = time.time()
+            self.store.save(self.meta)
+
+    def status(self):
+        if self.question:
+            return "waiting"
+        if self.busy:
+            return "working"
+        return self.meta.get("status", "idle")
+
+    def _harness(self):
+        if not self.harness:
+            h = Harness(self.meta["repo"], ask=self.ask, say=lambda t: self.add("gm", t))
+            h.session = self.meta.get("lead_session")
+            h.lock = RepoLock(self.store.repo_lock(self.meta["repo"]))
+            self.harness = h
+        lead = self.harness.cfg["models"]["lead"]
+        lead.update({k: v for k, v in self.meta.get("lead", {}).items() if v})
+        self.harness.auto = self.meta.get("auto", False)
+        return self.harness
+
+    def ask(self, question):
+        with self.cond:
+            self.question, self.answer = question.strip(), None
+            self.add("ask", self.question)
+            lock = self.harness.lock
+            released = lock.held
+            if released:
+                lock.__exit__()
+            while self.answer is None:
+                self.cond.wait()
+            self.question = None
+        if released:
+            lock.__enter__()
+        return self.answer
+
+    def send(self, text):
+        self.add("you", text)
+        if self.meta["title"] == "New session" and not text.startswith("/"):
+            self.meta["title"] = text.strip().splitlines()[0][:60]
+        with self.cond:
+            if self.question:
+                self.answer = text
+                self.cond.notify_all()
+                return
+            self.pending.append(text)
+            self.cond.notify_all()
+            if not self.thread:
+                self.thread = threading.Thread(target=self.work, daemon=True)
+                self.thread.start()
+
+    def work(self):
+        while True:
+            with self.cond:
+                while not self.pending:
+                    self.cond.wait()
+                line = self.pending.pop(0)
+                self.busy = True
+            try:
+                if self.meta.get("parent"):
+                    self.side_turn(line)
+                    continue
+                h = self._harness()
+                before = len(self.meta["events"])
+                h.handle(side.with_notes(self.meta, line))
+                failed = any(e["text"].startswith(("error:", "failed:")) for e in self.meta["events"][before:])
+                self.meta.update(lead_session=h.session, status="error" if failed else "done")
+            except Exception as e:
+                self.add("gm", f"error: {e}")
+                self.meta["status"] = "error"
+            finally:
+                self.busy = False
+                self.store.save(self.meta)
+
+    def side_turn(self, line):
+        data = side.reply(self.meta, line)
+        self.add("gm", data["reply"])
+        note = data["note_for_lead"].strip()
+        parent = self.store.runners.get(self.meta["parent"])
+        if note and parent:
+            who = self.meta.get("agent") or "this session"
+            with self.store.lock:
+                parent.meta.setdefault("notes", []).append(f"({who}) {note}")
+                self.store.save(parent.meta)
+            self.add("gm", f"  · passed to the Lead: {note}")
+        self.meta["status"] = "done"
+
+    def stop(self):
+        with self.cond:
+            self.pending.clear()
+        if self.thread:
+            claude.cancel(self.thread.ident)
+        if self.harness:
+            sched = scheduler.from_config(self.harness.cfg)
+            for branch in self.harness.jobs:
+                sched.stop(branch)
+        with self.cond:
+            if self.question:
+                self.answer = "n"
+                self.cond.notify_all()
+        self.add("gm", "stop requested")
+
+
+class Store:
+    def __init__(self, repo=None):
+        self.dir = home()
+        (self.dir / "sessions").mkdir(parents=True, exist_ok=True)
+        self.lock = threading.RLock()
+        self.runners, self.locks = {}, {}
+        self.settings = read_json(self.dir / "app.json", {"repos": []})
+        if repo:
+            self.add_repo(repo)
+        for path in (self.dir / "sessions").glob("*.json"):
+            meta = read_json(path)
+            self.runners[meta["id"]] = Runner(self, meta)
+
+    def repo_lock(self, repo):
+        with self.lock:
+            return self.locks.setdefault(repo, threading.Lock())
+
+    def add_repo(self, path):
+        root = Path(path).expanduser().resolve()
+        if not (root / ".git").exists() or not (root / "gm.toml").is_file():
+            raise ValueError(f"{root} is not a gm repo: run `gm init` there first")
+        if str(root) not in self.settings["repos"]:
+            self.settings["repos"].append(str(root))
+            write_json(self.dir / "app.json", self.settings)
+        return str(root)
+
+    def repo(self, path=None):
+        """Only registered repos are reachable through the app."""
+        path = path or self.settings["repos"][0]
+        if path not in self.settings["repos"]:
+            raise PermissionError("unknown repo")
+        return path
+
+    def save(self, meta):
+        with self.lock:
+            if meta["id"] in self.runners:
+                write_json(self.dir / "sessions" / f"{meta['id']}.json", meta)
+
+    def new_session(self, repo, title="New session", **extra):
+        meta = {"id": secrets.token_hex(6), "repo": self.repo(repo), "title": title, "events": [],
+                "updated": time.time(), "status": "idle", **extra}
+        with self.lock:
+            self.runners[meta["id"]] = Runner(self, meta)
+            self.save(meta)
+        return meta["id"]
+
+    def get(self, sid):
+        return self.runners[sid]
+
+    def delete(self, sid):
+        runner = self.runners[sid]
+        if runner.busy:
+            raise RuntimeError("stop the session first")
+        with self.lock:
+            for gone in [sid, *(i for i, r in self.runners.items() if r.meta.get("parent") == sid)]:
+                del self.runners[gone]
+                (self.dir / "sessions" / f"{gone}.json").unlink(missing_ok=True)
+
+    def listing(self):
+        out = []
+        for repo in self.settings["repos"]:
+            rows = sorted((r for r in self.runners.values() if r.meta["repo"] == repo),
+                          key=lambda r: -r.meta["updated"])
+            out.append({"path": repo, "name": Path(repo).name, "sessions": [
+                {"id": r.meta["id"], "title": r.meta["title"], "status": r.status(),
+                 "scheduled": r.meta.get("scheduled", False), "auto": r.meta.get("auto", False),
+                 "lead": r.meta.get("lead", {}), "parent": r.meta.get("parent"), "updated": r.meta["updated"]} for r in rows]})
+        return out
+
+    def search(self, query):
+        q, hits = query.lower().strip(), []
+        for r in self.runners.values():
+            for e in [{"text": r.meta["title"]}, *r.meta["events"]]:
+                i = e["text"].lower().find(q)
+                if q and i >= 0:
+                    hits.append({"session": r.meta["id"], "title": r.meta["title"],
+                                 "snippet": e["text"][max(0, i - 40):i + 80]})
+                    break
+        return hits[:30]
+
+
+class Schedules:
+    """Runs while the app is open. Each run is a new session; merges still ask the owner."""
+
+    def __init__(self, store, clock=time.time):
+        self.store, self.clock = store, clock
+        self.path = store.dir / "schedules.json"
+
+    def all(self):
+        return read_json(self.path, [])
+
+    def next_time(self, task, after):
+        if task["kind"] == "every":
+            return after + task["minutes"] * 60
+        hour, minute = map(int, task["at"].split(":"))
+        day = time.localtime(after)
+        candidate = time.mktime((day.tm_year, day.tm_mon, day.tm_mday, hour, minute, 0, 0, 0, -1))
+        return candidate if candidate > after else candidate + 86400
+
+    def save(self, data):
+        task = {"id": data.get("id") or secrets.token_hex(4), "title": str(data["title"]).strip()[:60],
+                "prompt": str(data["prompt"]).strip(), "repo": self.store.repo(data.get("repo")),
+                "kind": data["kind"], "enabled": bool(data.get("enabled", True)),
+                "auto": bool(data.get("auto", False)), "last_run": data.get("last_run")}
+        if not task["title"] or not task["prompt"]:
+            raise ValueError("title and prompt are required")
+        if task["kind"] == "every":
+            task["minutes"] = int(data["minutes"])
+            if task["minutes"] < 5:
+                raise ValueError("minimum interval is 5 minutes")
+        elif task["kind"] == "daily" and re.fullmatch(r"([01]?\d|2[0-3]):[0-5]\d", data.get("at", "")):
+            task["at"] = data["at"]
+        else:
+            raise ValueError("kind must be 'every' or 'daily' with HH:MM")
+        task["next_run"] = self.next_time(task, self.clock())
+        with self.store.lock:
+            write_json(self.path, [t for t in self.all() if t["id"] != task["id"]] + [task])
+        return task
+
+    def delete(self, task_id):
+        with self.store.lock:
+            write_json(self.path, [t for t in self.all() if t["id"] != task_id])
+
+    def run(self, task_id):
+        with self.store.lock:
+            tasks = self.all()
+            task = next(t for t in tasks if t["id"] == task_id)
+            now = self.clock()
+            task.update(last_run=now, next_run=self.next_time(task, now))
+            write_json(self.path, tasks)
+        sid = self.store.new_session(task["repo"], task["title"], scheduled=True, auto=task["auto"])
+        self.store.get(sid).send(task["prompt"])
+        return sid
+
+    def tick(self):
+        busy = {r.meta["title"] for r in self.store.runners.values() if r.busy or r.question}
+        return [self.run(t["id"]) for t in self.all()
+                if t["enabled"] and t["next_run"] <= self.clock() and t["title"] not in busy]
+
+    def loop(self):
+        while True:
+            try:
+                self.tick()
+            except Exception as e:  # one bad task must not end scheduling
+                print(f"schedule error: {e}")
+            time.sleep(20)

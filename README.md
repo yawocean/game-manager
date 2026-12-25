@@ -16,7 +16,17 @@ Run `gm` from this folder (or put it on `PYTHONPATH`) and point it at your game 
 `python3 -m gm --repo <path> ...`. The repo needs `gm.toml`, `game/manifest.json`,
 `recipes/`, `rules/` and `.gm/` in its `.gitignore`; `sandbox_template/` shows the layout.
 
-## The app (harness)
+## Yak, the app (harness)
+
+`yak ui` (same as `gm ui`; `--window` opens an app window). Glass interface with sessions per repo,
+search, scheduled tasks (run while Yak is open), library, plugins and skills, side chats with one
+agent (read-only; decisions reach the Lead as a note on its next turn), and side panes: browser,
+files, changes, terminal, second-brain graph, proof. The bottom bar picks repo, branch view, model,
+effort and auto-run. Your Claude Code skills and plugins load into the Lead and workers, which also
+loads your user settings and their hooks; an API key set there would override the subscription.
+
+Not built: voice, desktop overlay, computer control, cloud or VM execution, Projects.
+
 
 Needs [Claude Code](https://claude.com/claude-code) installed and logged in with your
 subscription (`claude`, then `/login`). The harness removes `ANTHROPIC_API_KEY` before every
