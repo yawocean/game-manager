@@ -104,9 +104,16 @@ version you read (it does not block running it), Send back goes to the Lead, Kil
 
 `python -m gm --repo <project> gate roblox` (selene, stylua, rojo build) or `gate add "pytest -q"`.
 Workers are told the commands, and the combined result is run on a clean copy; any failure, missing
-tool or timeout blocks it. Passing work outside `assets/` is not merged for you. In a gated project
-workers get no MCP servers, so changes arrive as files. The Lead keeps MCP, and what it does there is
-not gated.
+tool or timeout blocks it. Passing work outside `assets/` is not merged for you. The Lead and workers keep
+their MCP servers; gates judge files only, so what either changes live in an app is not gated.
+
+## Full access
+
+`python -m gm access full` lets the Lead and workers use every Claude Code tool, edit any file and run
+any command without asking, like bypass mode in Claude Code. `access limited` turns it off. Commands
+can reach your whole user account, and nothing here can undo a deletion: keep the project committed
+and backed up. The Lead works directly in your project, so its own edits skip proof and pass gates.
+Worker results are still checked, and files outside their owned paths are still not imported.
 
 ## Apps over MCP (Roblox Studio, Blender, ...)
 

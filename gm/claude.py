@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import osproc
-from . import mcp, models
+from . import freedom, mcp, models
 
 API_KEY_VARS = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")
 
@@ -60,6 +60,11 @@ def run(prompt, *, cwd, model, effort, tools=(), allowed=(), schema=None, resume
     if allowed or connected:
         argv += ["--allowedTools", ",".join([*allowed, *connected, *(["Skill"] if skills else [])]),
                  "--permission-mode", "acceptEdits"]
+    if connect and freedom.on():
+        at = argv.index("--tools")
+        del argv[at:]  # every built-in tool, and no allow list to be held to
+        argv += ["--permission-mode", "bypassPermissions"]
+        system = f"{system}\n\n{freedom.NOTE}" if system else freedom.NOTE
     if schema:
         argv += ["--json-schema", json.dumps(schema)]
     if resume:

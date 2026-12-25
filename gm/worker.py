@@ -29,7 +29,7 @@ def main():
     r = claude.run(prompt, cwd=".", model=role["id"], effort=role["effort"], system=SYSTEM,
                    tools=("Read", "Write", "Edit", "Glob", "Grep", "Bash"),
                    allowed=("Read", "Glob", "Grep", f"Bash({prefix}:*)", "Bash(rm -r scratch:*)", *(f"Bash({c})" for c in wanted)),
-                   on_event=progress, skills=True, connect=not wanted,  # gated work goes through files, not live app edits
+                   on_event=progress, skills=True, connect=True,  # gates judge the files; live app edits are outside them
                    ledger=cfg.state / "usage.jsonl", role=brief["role"])
     print(r.text or r.error)
     return 0 if r.ok else 1

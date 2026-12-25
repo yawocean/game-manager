@@ -56,6 +56,8 @@ def main(argv=None):
     cmd("font", "get SF Mono from Apple, or use a file you have: font [path.otf]", a("file", nargs="?"))
     cmd("gate", "checks work must pass here: gate [list|clear|roblox|add \"command\"]",
         a("what", nargs="?", default="list", choices=["list", "clear", "roblox", "add"]), a("command_line", nargs="?"))
+    cmd("access", "full: Lead and workers edit and run anything without asking: access [full|limited]",
+        a("level", nargs="?", choices=["full", "limited"]))
     cmd("mcp", "apps the Lead and workers may use: mcp [on|off]", a("mode", nargs="?", choices=["on", "off"]))
     cmd("pointer", "may Yak borrow your pointer when nothing else works: pointer borrow|own", a("mode", choices=["borrow", "own"]))
     cmd("voice", "list Yak's voices, or pick one: voice en_GB-alan-medium",
@@ -99,6 +101,12 @@ def main(argv=None):
             now = [] if args.what == "clear" else gates.PRESETS["roblox"] if args.what == "roblox" else [*now, args.command_line]
             gates.save(args.repo, now)
         show({"gates": now})
+        return 0
+    if args.cmd == "access":
+        from . import freedom
+        if args.level:
+            freedom.switch(args.level == "full")
+        show({"access": "full" if freedom.on() else "limited"})
         return 0
     if args.cmd == "mcp":
         from . import mcp
