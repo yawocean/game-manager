@@ -141,8 +141,9 @@ async function send(text) {
   await act(localStorage.getItem('yak.where') === 'cloud' ? 'cloud' : 'send', {session: S.session, text});
   poll(true); return true;
 }
-async function addRepo() {
-  const path = await pickProject();
+async function addRepo(from) {
+  const own = from === 'github' ? {native: false} : await act('browse', {});
+  const path = own.native ? own.path : await pickProject(from);
   if (!path) return false;
   toast('Opening…');
   S.repo = (await act('add_folder', {path})).path; await refresh(); go('session', null); toast('Folder added');
@@ -207,7 +208,7 @@ function renderSidebar(force) {
         {label: 'Fix open failures', disabled: !b.failures, run: () => { go('session'); return send('/improve'); }},
         {label: 'Pause all workers', icon: 'pause', run: async () => { await act('pause_all', {paused: true}); toast('All paused'); }},
         {label: 'Resume all workers', icon: 'play', run: async () => { await act('pause_all', {paused: false}); toast('Resumed'); }},
-        '-', {label: 'Add repository…', icon: 'repo', run: addRepo}, {label: 'Keyboard shortcuts', run: () => go('shortcuts')}]))),
+        '-', {label: 'Open folder…', icon: 'plus', run: safe(addRepo)}, {label: 'Open from GitHub…', icon: 'repo', run: safe(() => addRepo('github'))}, {label: 'Keyboard shortcuts', run: () => go('shortcuts')}]))),
     h('div', {class: 'list'}, groups),
     h('div', {class: 'foot'},
       btn([h('span', {class: 'avatar'}, (b.account.name || '?')[0].toUpperCase()), h('span', {class: 't'}, `${b.account.name.split('@')[0]} · ${b.account.plan}`), icon('down')],
@@ -293,7 +294,7 @@ function updateStatusbar() {
   bar.replaceChildren(
     btn([icon('repo'), repoName()], e => menu(e.currentTarget, ['Repository',
       ...S.boot.repos.map(r => ({label: r.name, tick: r.path === repo(), run: () => { if (r.path === repo()) return; S.repo = r.path; go('session', S.session ? r.sessions[0]?.id || null : null); }})),
-      '-', {label: 'Open folder or repository…', icon: 'plus', run: safe(addRepo)}])),
+      '-', {label: 'Open folder…', icon: 'plus', run: safe(addRepo)}, {label: 'Open from GitHub…', icon: 'repo', run: safe(() => addRepo('github'))}])),
     (() => {
       const cloud = localStorage.getItem('yak.where') === 'cloud';
       const pick = where => () => { localStorage.setItem('yak.where', where); renderMain(); };

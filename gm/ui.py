@@ -185,6 +185,9 @@ class App:
             session = a.get("session") or self.act("new_session", {"repo": repo_})["id"]
             self.act("send", {"session": session, "text": text})
             return {"session": session}
+        if name == "browse":  # the system's own folder window; only the app has one
+            pick = getattr(self, "pick_folder", None)
+            return {"native": True, "path": pick(str(store.repo()))} if pick else {"native": False}
         if name == "add_folder":
             return {"path": store.add_folder(str(a["path"]))}
         if name == "cloud":

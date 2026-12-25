@@ -38,6 +38,13 @@ def wear_icon(window):
         print(f"icon not set: {e}", file=sys.stderr, flush=True)
 
 
+def folder_dialog(webview, window, start):
+    """Explorer's "Select folder" window, over the app. None if it was cancelled."""
+    kind = getattr(webview, "FileDialog", None)
+    picked = window.create_file_dialog(kind.FOLDER if kind else webview.FOLDER_DIALOG, directory=str(Path(start).parent))
+    return str(picked[0]) if picked else None
+
+
 def serve(repo, talk=False):
     try:
         import webview
@@ -54,6 +61,7 @@ def serve(repo, talk=False):
     window = webview.create_window("Yak", f"http://127.0.0.1:{server.server_port}/?t={app.token}",
                           width=1360, height=860, min_size=(760, 560), background_color="#1a1038")
     if window:
+        app.pick_folder = lambda start: folder_dialog(webview, window, start)
         window.events.shown += lambda: wear_icon(window)
     webview.start()
     server.shutdown()

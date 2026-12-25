@@ -233,7 +233,7 @@ def test_draft_survives_navigation_and_escape_cancels_a_form(page):
     page.locator(".greet").wait_for()  # a blank screen, not a dialog
     assert page.locator("#modal").is_hidden() and page.input_value("#prompt") == ""
     page.locator("#statusbar button").first.click()
-    page.locator("#menu button", has_text="Open folder or repository").click()
+    page.locator("#menu button", has_text="Open folder").click()
     page.wait_for_selector("#modal form")
     assert page.evaluate("document.querySelector('#app').inert")
     page.keyboard.press("Escape")

@@ -74,7 +74,7 @@ def test_picker_browses_folders_and_opens_one(app, tmp_path):
         page = browser.new_page()
         page.goto(f"http://127.0.0.1:{server.server_port}/?t={app.token}")
         page.locator("#statusbar button").first.click()
-        page.locator("#menu button", has_text="Open folder or repository").click()
+        page.locator("#menu button", has_text="Open folder").click()
         box = page.get_by_label("Path or GitHub address")
         box.fill(str(tmp_path))
         box.press("Enter")
@@ -111,3 +111,17 @@ def test_new_session_is_a_screen_and_typing_starts_it(app, monkeypatch):
         assert sorted(r.meta["game"] for r in app.store.runners.values()) == ["fix-the-login-page", "fix-the-login-page-2"]
         browser.close()
     server.shutdown()
+
+
+def test_open_folder_uses_the_system_dialog_when_the_app_has_one(app, tmp_path):
+    from types import SimpleNamespace
+    from gm import desktop
+    assert app.act("browse", {}) == {"native": False}  # in a browser the built-in picker is used
+    asked = []
+    window = SimpleNamespace(create_file_dialog=lambda kind, directory: asked.append((kind, directory)) or (str(tmp_path),))
+    webview = SimpleNamespace(FOLDER_DIALOG=20)
+    app.pick_folder = lambda start: desktop.folder_dialog(webview, window, start)
+    assert app.act("browse", {}) == {"native": True, "path": str(tmp_path)}
+    assert asked[0][0] == 20
+    window.create_file_dialog = lambda *a, **k: None  # cancelled
+    assert app.act("browse", {}) == {"native": True, "path": None}

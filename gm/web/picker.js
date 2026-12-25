@@ -1,6 +1,6 @@
 'use strict';
 // Choose where to work: a folder on this computer or a GitHub repository.
-function pickProject() {
+function pickProject(start = 'folder') {
   return new Promise(resolve => {
     cancelForm();
     const before = document.activeElement;
@@ -36,6 +36,6 @@ function pickProject() {
       h('div', {class: 'row'}, h('span', {class: 'spacer'}), btn('Cancel', () => done(null)), use));
     $('#modal').replaceChildren(box); $('#modal').hidden = false; $('#app').inert = true;
     cancelForm = () => done(null);
-    show('folder'); where.focus();
+    show(start === 'github' ? 'github' : 'folder'); where.focus();
   });
 }
