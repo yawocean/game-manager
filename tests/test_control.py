@@ -92,7 +92,7 @@ def test_voice_choice_and_hush(tmp_path, monkeypatch):
     written = []
 
     class Voice:
-        def synthesize(self, text):
+        def synthesize(self, text, syn_config=None):  # passed when piper is installed
             yield type("C", (), {"sample_rate": 22050, "audio_int16_bytes": text.encode()})()
     out = lambda rate: type("S", (), {"start": lambda self: None, "write": lambda self, b: written.append(b)})()
     s = speech.PiperSpeaker("x", voice=Voice(), output=out)
