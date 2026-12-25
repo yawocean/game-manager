@@ -46,6 +46,7 @@ def test_page_renders_without_errors(app):
         page.locator(".dashboard table").first.wait_for()
         assert page.get_by_text("<b>a crate</b>").count() == 1 and problems == []  # shown as text
         assert "0 of 1 tasks done" in page.locator(".meter").inner_text()
+        assert page.locator(".chart").count() == 5 and page.locator(".chart svg").count() == 1
         page.get_by_label("Measure").select_option("game")
         assert page.get_by_label("Which").input_value() == "reef"
         page.get_by_label("Measure").select_option("bot")

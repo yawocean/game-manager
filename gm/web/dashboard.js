@@ -14,8 +14,75 @@ const METER = {
 const PARTS = [['done', 'Done', ['done', 'merged']], ['busy', 'In progress', ['queued', 'granted', 'running']],
   ['bad', 'Failed or stopped', ['failed', 'stopped', 'error', 'lost']], ['todo', 'Not started', []]];
 
-function meter(tasks) {
-  const card = h('section', {class: 'meter'});
+const tally = tasks => {
+  const known = PARTS.flatMap(p => p[2]);
+  return PARTS.map(([key, label, states]) => [key, label, tasks.filter(t => key === 'todo' ? !known.includes(t.state) : states.includes(t.state)).length]);
+};
+const chart = (title, ...body) => h('figure', {class: 'chart'}, h('figcaption', {}, title), body);
+
+function donut(counts, total) {
+  const NS = 'http://www.w3.org/2000/svg';
+  const make = (tag, attrs) => { const e = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); return e; };
+  const svg = make('svg', {viewBox: '0 0 120 120', role: 'img', 'aria-label': counts.map(c => `${c[1]} ${c[2]}`).join(', ')});
+  svg.append(make('circle', {cx: 60, cy: 60, r: 46, class: 'ring'}));
+  let from = 0;
+  const around = 2 * Math.PI * 46;
+  for (const [key, label, n] of counts) {
+    if (!n) continue;
+    const length = around * n / total;
+    const arc = make('circle', {cx: 60, cy: 60, r: 46, class: 'arc ' + key, transform: 'rotate(-90 60 60)',
+      'stroke-dasharray': `${Math.max(1, length - (n < total ? 2 : 0))} ${around}`, 'stroke-dashoffset': -from});
+    arc.append(Object.assign(make('title', {}), {textContent: `${label}: ${n}`}));
+    svg.append(arc);
+    from += length;
+  }
+  const middle = make('text', {x: 60, y: 66, class: 'middle'});
+  middle.textContent = String(total);
+  svg.append(middle);
+  return svg;
+}
+
+// one stacked row per name, longest row = the most tasks, so sizes compare as well as shares
+function rows(tasks, names) {
+  const groups = [...new Set(tasks.flatMap(names))].sort().map(n => [n, tasks.filter(t => names(t).includes(n))]);
+  if (!groups.length) return h('p', {class: 'none'}, 'Nothing to show yet.');
+  const most = Math.max(...groups.map(g => g[1].length));
+  return h('div', {class: 'bars'}, groups.slice(0, 10).map(([name, mine]) => {
+    const track = h('div', {class: 'segments'}, tally(mine).filter(c => c[2]).map(([key, label, n]) => {
+      const part = h('i', {class: key, title: `${name} · ${label}: ${n}`});
+      part.style.width = 100 * n / most + '%';
+      return part;
+    }));
+    return h('div', {class: 'barrow'}, h('span', {class: 'name', title: name}, name), track, h('span', {class: 'value'}, String(mine.length)));
+  }));
+}
+
+// one series, one colour: how much was asked for on each of the last 14 days
+function days(tasks) {
+  const start = new Date(); start.setHours(0, 0, 0, 0);
+  const list = [...Array(14)].map((_, i) => { const d = new Date(start); d.setDate(d.getDate() - 13 + i); return d; });
+  const counts = list.map(d => tasks.filter(t => new Date(t.when * 1000).toDateString() === d.toDateString()).length);
+  const most = Math.max(1, ...counts);
+  return h('div', {class: 'columns'}, list.map((d, i) => {
+    const bar = h('i', {});
+    bar.style.height = 100 * counts[i] / most + '%';
+    return h('div', {class: 'column', title: `${d.toLocaleDateString()}: ${counts[i]} tasks`},
+      h('span', {class: 'value'}, counts[i] ? String(counts[i]) : ''), h('div', {class: 'well'}, bar), h('span', {class: 'name'}, String(d.getDate())));
+  }));
+}
+
+function tokens(usage) {
+  const list = Object.entries(usage).map(([role, u]) => [role, u.input_tokens + u.output_tokens]).sort((a, b) => b[1] - a[1]);
+  if (!list.length) return h('p', {class: 'none'}, 'No model calls yet.');
+  return h('div', {class: 'bars'}, list.map(([role, n]) => {
+    const part = h('i', {class: 'amount', title: `${role}: ${n.toLocaleString()} tokens`});
+    part.style.width = 100 * n / Math.max(1, list[0][1]) + '%';
+    return h('div', {class: 'barrow'}, h('span', {class: 'name'}, role), h('div', {class: 'segments'}, part), h('span', {class: 'value'}, n.toLocaleString()));
+  }));
+}
+
+function meter(tasks, usage) {
+  const card = h('section', {class: 'meter'}), charts = h('div', {class: 'charts'});
   function draw() {
     let by = localStorage.getItem('yak.meter.by');
     if (!METER[by]) by = 'all';
@@ -23,8 +90,7 @@ function meter(tasks) {
     let value = localStorage.getItem('yak.meter.value');
     if (!values.includes(value)) value = values[0];
     const mine = tasks.filter(t => by === 'all' || METER[by][1](t).includes(value));
-    const known = PARTS.flatMap(p => p[2]);
-    const counts = PARTS.map(([key, label, states]) => [key, label, mine.filter(t => key === 'todo' ? !known.includes(t.state) : states.includes(t.state)).length]);
+    const counts = tally(mine);
     const percent = mine.length ? Math.round(100 * counts[0][2] / mine.length) : 0;
     const pick = (label, options, chosen, key) => {
       const s = h('select', {'aria-label': label}, options.map(([v, text]) => h('option', {value: v}, text)));
@@ -44,9 +110,15 @@ function meter(tasks) {
       h('div', {class: 'big'}, h('strong', {}, `${percent}%`), h('span', {}, mine.length ? `${counts[0][2]} of ${mine.length} tasks done` : 'No tasks here yet')),
       bar,
       h('div', {class: 'legend'}, counts.map(([key, label, n]) => h('span', {}, h('b', {class: key}), `${label} ${n}`))));
+    charts.replaceChildren(
+      chart('Where the selected tasks stand', donut(counts, mine.length)),
+      chart('Tasks planned, last 14 days (selection)', days(mine)),
+      chart('Progress by game', rows(tasks, t => t.games)),
+      chart('Progress by kind of bot', rows(tasks, t => [t.bot])),
+      chart('Tokens used by role', tokens(usage)));
   }
   draw();
-  return card;
+  return [card, charts];
 }
 
 function table(title, heads, rows, empty) {
@@ -74,7 +146,7 @@ async function dashboardView(body) {
         await act('fire', {repo: repo(), branch: t.branch}); toast('Worker stopped'); await reload();
       }), {class: 'danger'}) : null)];
   body.append(
-    meter(d.meter),
+    ...meter(d.meter, d.usage),
     h('div', {class: 'tiles'}, Object.entries(d.metrics).map(([k, v]) => h('div', {class: 'tile'}, h('strong', {}, Number(v) === v ? v.toLocaleString() : v), h('span', {}, k)))),
     table('Your games', ['Game', 'Tasks done', 'Asset files', 'Size', 'Brain pages'],
       d.games.map(g => [btn(g.game, () => go('session', g.session)), `${g.done}/${g.tasks}`, String(g.assets), `${g.kb.toLocaleString()} KB`, String(g.brain_pages)]), 'No games yet.'),
