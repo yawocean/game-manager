@@ -33,6 +33,8 @@ class Config:
         py = Path(os.environ.get("GM_BLENDER_PYTHON") or b["python"])
         if not py.is_absolute():
             py = TOOL_ROOT / py
+        if os.name == "nt" and py.parent.name == "bin" and not py.exists():
+            py = py.parent.parent / "Scripts" / "python.exe"  # where a Windows venv keeps it
         return [str(py), "-B", str(script), "--", *map(str, args)]
 
 

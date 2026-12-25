@@ -39,7 +39,15 @@ def init(directory):
         made.append(".gitattributes")
     if not (root / ".git").exists():
         git(root, "init", "-q", "-b", "main")
-    if made:
+    if not git(root, "config", "user.email", check=False):  # fresh PC: local to this repo only
+        git(root, "config", "user.name", "Yak")
+        git(root, "config", "user.email", "yak@localhost")
+    unborn = not git(root, "rev-parse", "-q", "--verify", "HEAD", check=False)
+    if unborn:  # an earlier init stopped before its first commit
+        ours = [*wanted, "assets/.keep", "rules/.keep", "brain", ".gitignore", ".gitattributes"]
+        git(root, "add", "--", *[p for p in ours if (root / p).exists()])
+        git(root, "commit", "-q", "-m", "gm: scaffold")
+    elif made:
         git(root, "add", "--", *made)
         git(root, "commit", "-q", "-m", "gm: scaffold")
     return made

@@ -29,12 +29,27 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "re
 '''
 
 
+def windows_exe(script):
+    """Windows cannot run a #! script: wrap it in the launcher pip uses for console scripts."""
+    import io, zipfile
+    from pip._vendor.distlib.scripts import ScriptMaker
+    body = io.BytesIO()
+    with zipfile.ZipFile(body, "w") as z:
+        z.writestr("__main__.py", script.read_text())
+    exe = script.with_suffix(".exe")
+    launcher = ScriptMaker(None, str(script.parent))._get_launcher("t")
+    exe.write_bytes(launcher + f'#!"{sys.executable}"\r\n'.encode() + body.getvalue())
+    return exe
+
+
 @pytest.fixture
 def fake(tmp_path, monkeypatch):
     path = tmp_path / "claude"
     gen = str(config.TOOL_ROOT / "gm/blender/bl_assets.py")
     path.write_text(FAKE % {"python": sys.executable, "gen": gen})
     path.chmod(path.stat().st_mode | stat.S_IEXEC)
+    if os.name == "nt":
+        path = windows_exe(path)
     monkeypatch.setenv("GM_CLAUDE_BIN", str(path))
     monkeypatch.setenv("ANTHROPIC_API_KEY", "must-not-reach-cli")
     return path
