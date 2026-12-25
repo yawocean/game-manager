@@ -3,6 +3,52 @@
 const dot = state => h('span', {class: 'tag ' + (['done', 'merged'].includes(state) ? 'good' : ['failed', 'error', 'stopped'].includes(state) ? 'bad' : ['running', 'working', 'waiting', 'queued', 'granted'].includes(state) ? 'busy' : '')}, state);
 const ago = t => { const s = Date.now() / 1000 - t; return s < 90 ? 'just now' : s < 5400 ? `${Math.round(s / 60)} min ago` : s < 172800 ? `${Math.round(s / 3600)} h ago` : `${Math.round(s / 86400)} d ago`; };
 
+// one meter, pointed at whatever the two dropdowns say; the choice is remembered
+const METER = {
+  all: ['Everything', () => ['all tasks']],
+  game: ['A game', t => t.games],
+  bot: ['A kind of bot', t => [t.bot]],
+  worker: ['One bot', t => [`${t.job} / ${t.id}`]],
+  job: ['A job', t => [t.job]],
+};
+const PARTS = [['done', 'Done', ['done', 'merged']], ['busy', 'In progress', ['queued', 'granted', 'running']],
+  ['bad', 'Failed or stopped', ['failed', 'stopped', 'error', 'lost']], ['todo', 'Not started', []]];
+
+function meter(tasks) {
+  const card = h('section', {class: 'meter'});
+  function draw() {
+    let by = localStorage.getItem('yak.meter.by');
+    if (!METER[by]) by = 'all';
+    const values = [...new Set(tasks.flatMap(METER[by][1]))].sort();
+    let value = localStorage.getItem('yak.meter.value');
+    if (!values.includes(value)) value = values[0];
+    const mine = tasks.filter(t => by === 'all' || METER[by][1](t).includes(value));
+    const known = PARTS.flatMap(p => p[2]);
+    const counts = PARTS.map(([key, label, states]) => [key, label, mine.filter(t => key === 'todo' ? !known.includes(t.state) : states.includes(t.state)).length]);
+    const percent = mine.length ? Math.round(100 * counts[0][2] / mine.length) : 0;
+    const pick = (label, options, chosen, key) => {
+      const s = h('select', {'aria-label': label}, options.map(([v, text]) => h('option', {value: v}, text)));
+      s.value = chosen;
+      s.onchange = () => { localStorage.setItem(key, s.value); draw(); };
+      return h('label', {}, label, s);
+    };
+    const bar = h('div', {class: 'segments'}, counts.map(([key, label, n]) => {
+      const part = h('i', {class: key, title: `${label}: ${n}`});
+      part.style.width = (mine.length ? 100 * n / mine.length : 0) + '%';
+      return part;
+    }));
+    card.replaceChildren(
+      h('div', {class: 'picks'},
+        pick('Measure', Object.entries(METER).map(([k, v]) => [k, v[0]]), by, 'yak.meter.by'),
+        by === 'all' ? null : pick('Which', values.map(v => [v, v]), value || '', 'yak.meter.value')),
+      h('div', {class: 'big'}, h('strong', {}, `${percent}%`), h('span', {}, mine.length ? `${counts[0][2]} of ${mine.length} tasks done` : 'No tasks here yet')),
+      bar,
+      h('div', {class: 'legend'}, counts.map(([key, label, n]) => h('span', {}, h('b', {class: key}), `${label} ${n}`))));
+  }
+  draw();
+  return card;
+}
+
 function table(title, heads, rows, empty) {
   return h('section', {class: 'block'}, h('h3', {}, title, h('span', {class: 'count'}, String(rows.length))),
     rows.length ? h('div', {class: 'tablewrap'}, h('table', {}, h('thead', {}, h('tr', {}, heads.map(x => h('th', {}, x)))),
@@ -27,10 +73,8 @@ async function dashboardView(body) {
         if (!await form(`Fire the worker on ${t.id}?`, [], 'Fire')) return;
         await act('fire', {repo: repo(), branch: t.branch}); toast('Worker stopped'); await reload();
       }), {class: 'danger'}) : null)];
-  const p = d.progress;
   body.append(
-    h('section', {class: 'block'}, h('div', {class: 'big'}, h('strong', {}, `${p.percent}%`), h('span', {}, `${p.done} of ${p.total} tasks done`)),
-      h('div', {class: 'bar'}, h('i', {style: `width:${p.percent}%`}))),
+    meter(d.meter),
     h('div', {class: 'tiles'}, Object.entries(d.metrics).map(([k, v]) => h('div', {class: 'tile'}, h('strong', {}, Number(v) === v ? v.toLocaleString() : v), h('span', {}, k)))),
     table('Your games', ['Game', 'Tasks done', 'Asset files', 'Size', 'Brain pages'],
       d.games.map(g => [btn(g.game, () => go('session', g.session)), `${g.done}/${g.tasks}`, String(g.assets), `${g.kb.toLocaleString()} KB`, String(g.brain_pages)]), 'No games yet.'),

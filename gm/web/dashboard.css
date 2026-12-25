@@ -1,21 +1,33 @@
-/* calm, document-like tables: one column, hairline rules, plenty of air */
-.col.dashboard{max-width:1040px;gap:28px}
+/* a flat white page in the manner of Notion, set apart from the glass around it */
+.col.dashboard{max-width:1040px;gap:28px;background:#fff;color:#37352f;border-radius:12px;padding:32px 36px;
+  --text:#37352f;--dim:#5f5e58;--faint:#8a8983;--line:#e9e9e7;--green:#448361}
+.dashboard button{color:inherit;background:transparent;box-shadow:none}
+.dashboard button:hover{background:#efefed}
+.dashboard button.danger{color:#c4554d}
+.meter{border:1px solid var(--line);border-radius:10px;padding:18px 20px;flex:none}
+.picks{display:flex;gap:14px;flex-wrap:wrap;margin-bottom:12px}
+.picks label{display:flex;flex-direction:column;gap:3px;font-size:11.5px;color:var(--faint)}
+.picks select{min-width:170px;max-width:320px;padding:5px 8px;border:1px solid var(--line);border-radius:6px;background:#fff;color:#37352f;font:inherit;font-size:13px}
+.segments{display:flex;height:10px;border-radius:6px;overflow:hidden;background:#f1f1ef;margin:8px 0 10px}
+.segments i{display:block;transition:width .5s var(--ease)}
+.segments .done,.legend .done{background:#448361}.segments .busy,.legend .busy{background:#d9a13b}
+.segments .bad,.legend .bad{background:#c4554d}.segments .todo,.legend .todo{background:#dcdcd8}
+.legend{display:flex;gap:16px;flex-wrap:wrap;font-size:12px;color:var(--dim)}
+.legend b{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:6px}
 .block h3{display:flex;align-items:center;gap:8px;margin:0 0 8px;font-size:14px}
 .count{font-weight:400;color:var(--faint);font-size:12px}
 .big{display:flex;align-items:baseline;gap:12px}.big strong{font-size:40px;letter-spacing:-1px}.big span{color:var(--dim)}
-.bar{height:6px;border-radius:4px;background:rgba(255,255,255,.1);overflow:hidden}
-.bar i{display:block;height:100%;background:var(--green);transition:width .6s var(--ease)}
-.tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:1px;background:var(--line);border:1px solid var(--line);border-radius:12px;overflow:hidden;flex:none}
-.tile{padding:12px 14px;background:rgba(24,22,36,.55);display:flex;flex-direction:column}
+.tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:1px;border:1px solid var(--line);border-radius:12px;overflow:hidden;flex:none}
+.tile{padding:12px 14px;background:#fff;box-shadow:0 0 0 1px var(--line);display:flex;flex-direction:column}
 .tile strong{font-size:20px}.tile span{color:var(--faint);font-size:11.5px}
-.tablewrap{overflow-x:auto;border:1px solid var(--line);border-radius:12px;background:rgba(24,22,36,.45)}
+.tablewrap{overflow-x:auto;border:1px solid var(--line);border-radius:12px;background:#fff}
 table{width:100%;border-collapse:collapse;font-size:12.5px}
 th{text-align:left;font-weight:500;color:var(--faint);padding:8px 12px;border-bottom:1px solid var(--line)}
 td{padding:9px 12px;border-bottom:1px solid var(--line);vertical-align:top;max-width:320px;overflow-wrap:anywhere}
 tr:last-child td{border-bottom:0}
-tbody tr:hover{background:rgba(255,255,255,.035)}
+tbody tr:hover{background:#f7f7f5}
 .sub{color:var(--faint);font-size:11.5px;margin-top:2px}
 .acts{display:flex;gap:2px;justify-content:flex-end}
-.tag{display:inline-block;padding:1px 8px;border-radius:6px;background:rgba(255,255,255,.1);font-size:11.5px;white-space:nowrap}
-.tag.good{background:rgba(53,208,127,.2);color:#8ff0bd}.tag.bad{background:rgba(255,95,87,.22);color:#ffb0aa}.tag.busy{background:rgba(255,176,32,.22);color:#ffd27a}
+.tag{display:inline-block;padding:1px 8px;border-radius:6px;background:#f1f1ef;font-size:11.5px;white-space:nowrap}
+.tag.good{background:#dbeddb;color:#1c3829}.tag.bad{background:#ffe2dd;color:#5d1715}.tag.busy{background:#fdecc8;color:#402c1b}
 .none{color:var(--faint);margin:0}

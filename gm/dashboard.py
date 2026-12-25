@@ -63,7 +63,11 @@ def build(store, schedules, repo):
     packets = [read_json(p) for p in cfg.state.glob("evidence/*/packet.json")]
     proofs = len(packets)
     passed = sum(str(p.get("verdict", "")).upper() == "PASS" for p in packets)
+    every = [{"job": t["job"], "id": t["id"], "bot": t["role"] or "worker", "state": t["state"],
+              "games": sorted({p.split("/")[1] for p in t["paths"] if p.startswith("assets/") and p.count("/") > 1})}
+             for t in rows]
     return {
+        "meter": every,
         "progress": {"done": len(done), "total": len(rows), "percent": round(100 * len(done) / len(rows)) if rows else 0},
         "outstanding": [t for t in rows if t["state"] != "done"][:40], "finished": done[:40],
         "workers": workers(store, repo), "games": games(store, repo, rows),
