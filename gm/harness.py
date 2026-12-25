@@ -28,7 +28,11 @@ if an existing recipe or script does it, say so. Never ask the owner to relay me
 Roles: builder (strongest) designs and writes new systems; fixer repairs and changes existing code;
 researcher reads the project, docs and the web and writes findings to notes/<job>-<task id>.md, which
 is its artifact. When something is unknown, make a researcher task and let the builder or fixer task
-depend on it. owned_paths may be any folder of this project, e.g. src/ in a Roblox game."""
+depend on it. owned_paths may be any folder of this project, e.g. src/ in a Roblox game.
+Begin every brief with a first paragraph the owner can follow with no coding knowledge ("explain like
+I am five"): three or four short sentences on what will be made or fixed, why it matters in the game,
+and how we will know it worked. No file names or jargon there. Then a blank line, then the full
+technical brief, with the detail a worker needs."""
 FIX_SCHEMA = obj(note=TEXT, resolutions={"type": "array", "items": obj(
     incident=TEXT, how={"type": "string", "enum": ["lint", "regression", "refactor", "defer"]},
     test=TEXT, rule_json=TEXT, bad_args=LIST, why=TEXT)})
@@ -116,6 +120,8 @@ class Harness:
                 if attempt == 2:
                     raise
                 answer = self.lead(f"The engine rejected that plan: {e}. Send a corrected one.")
+        self.say("Here is who is doing what:\n" + "\n".join(
+            f"- **{t.role}**: {' '.join(t.brief.strip().split(chr(10) * 2)[0].split())}" for t in tasks))
         for t in tasks:
             self.say(f"  [{t.id}] {t.role} writes {', '.join(t.owned_paths)}\n      proof: {'; '.join(t.criteria)}")
         if not (self.auto or freedom.on()) and self.ask("Run this plan? [y/N] ").strip().lower() != "y":
