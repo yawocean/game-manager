@@ -60,7 +60,9 @@ def install_for_user(folder):
         for f in folder.glob("*.otf"):
             if not f.name.startswith("SF"):  # sfmono.otf is our own copy of Regular, not another face
                 continue
-            shutil.copy(f, target / f.name)
+            there = target / f.name
+            if not (there.is_file() and there.read_bytes() == f.read_bytes()):  # Windows locks a font in use
+                shutil.copy(f, there)
             winreg.SetValueEx(key, f"{f.stem} (OpenType)", 0, winreg.REG_SZ, str(target / f.name))
 
 
