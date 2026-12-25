@@ -8,13 +8,14 @@ from .config import TOOL_ROOT
 
 
 ICON = Path(__file__).resolve().parent / "web" / "yak.ico"
+APP_ID = "Yak.App"
 
 
 def identify():
     """Tell Windows this is Yak and not Python, so the taskbar groups and names it so."""
     if osproc.WINDOWS:
         import ctypes
-        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Yak.App")
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_ID)
 
 
 def wear_icon(window):
@@ -90,6 +91,44 @@ def shortcut(repo):
               f"$s.TargetPath={quote(target)}; "
               f"$s.Arguments={quote(f'-X utf8 \"{launcher}\" \"{Path(repo).resolve()}\"')}; "
               f"$s.IconLocation={quote(ICON)}; $s.Description='Yak'; "
-              f"$s.WorkingDirectory={quote(TOOL_ROOT)}; $s.Save()}}")
-    subprocess.run(["powershell", "-NoProfile", "-Command", script], check=True)
+              f"$s.WorkingDirectory={quote(TOOL_ROOT)}; $s.Save(); $s.FullName}}")
+    made = subprocess.run(["powershell", "-NoProfile", "-Command", script], check=True, capture_output=True, text=True)
+    for link in (made.stdout or "").splitlines():
+        if link.strip():
+            name_link(link.strip())
     return "Yak is on your desktop and in the Start menu"
+
+
+def name_link(path, app_id=APP_ID):
+    """Give the shortcut the id the running window has, so a taskbar pin of one is the pin of the other."""
+    import ctypes, uuid
+    from ctypes import wintypes
+
+    class Guid(ctypes.Structure):
+        _fields_ = [("bytes", ctypes.c_ubyte * 16)]
+
+    class Key(ctypes.Structure):
+        _fields_ = [("fmtid", Guid), ("pid", wintypes.DWORD)]
+
+    class Value(ctypes.Structure):  # a PROPVARIANT holding a string
+        _fields_ = [("vt", ctypes.c_ushort), ("reserved", ctypes.c_ushort * 3),
+                    ("text", ctypes.c_wchar_p), ("spare", ctypes.c_void_p)]
+
+    guid = lambda text: Guid.from_buffer_copy(uuid.UUID(text).bytes_le)
+    shell32, ole32 = ctypes.WinDLL("shell32"), ctypes.WinDLL("ole32")
+    ole32.CoInitialize(None)
+    store = ctypes.c_void_p()
+    shell32.SHGetPropertyStoreFromParsingName.argtypes = [wintypes.LPCWSTR, ctypes.c_void_p, ctypes.c_int,
+                                                          ctypes.c_void_p, ctypes.c_void_p]
+    shell32.SHGetPropertyStoreFromParsingName.restype = ctypes.HRESULT
+    iid = guid("886d8eeb-8cf2-4446-8d02-cdba1dbdcf99")  # IPropertyStore
+    shell32.SHGetPropertyStoreFromParsingName(str(path), None, 2, ctypes.byref(iid), ctypes.byref(store))  # read-write
+    table = ctypes.cast(ctypes.cast(store, ctypes.POINTER(ctypes.c_void_p))[0], ctypes.POINTER(ctypes.c_void_p))
+    method = lambda n, *types: ctypes.WINFUNCTYPE(ctypes.HRESULT, ctypes.c_void_p, *types)(table[n])
+    try:
+        key = Key(guid("9f4c2855-9f79-4b39-a8d0-e1d42de1d5f3"), 5)  # System.AppUserModel.ID
+        value = Value(31, (ctypes.c_ushort * 3)(), app_id, None)
+        method(6, ctypes.c_void_p, ctypes.c_void_p)(store, ctypes.byref(key), ctypes.byref(value))  # SetValue
+        method(7)(store)  # Commit
+    finally:
+        ctypes.WINFUNCTYPE(ctypes.c_ulong, ctypes.c_void_p)(table[2])(store)  # Release
