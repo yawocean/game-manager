@@ -26,3 +26,24 @@ def test_owner_servers_reach_the_cli_and_a_repo_file_does_not(tmp_path, monkeypa
     assert "mcp__blender,mcp__roblox" in seen[0] and "--mcp-config" not in seen[1]
     mcp.switch(False)
     assert mcp.arguments(tmp_path) == ([], [])
+
+
+def test_full_access_is_off_until_switched_on_and_only_for_lead_and_workers(tmp_path, monkeypatch):
+    from gm import cli, freedom
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path))
+    seen = []
+
+    def popen(argv, **_):
+        seen.append(argv)
+        raise OSError("stop here")
+    monkeypatch.setattr(subprocess, "Popen", popen)
+    monkeypatch.setattr(claude.models, "calls_enabled", lambda: True)
+
+    def ask(connect):
+        with pytest.raises(OSError):
+            claude.run("hi", cwd=tmp_path, model="m", effort="low", tools=("Read",), allowed=("Read",), connect=connect)
+        return seen[-1]
+    assert not freedom.on() and "bypassPermissions" not in ask(True)
+    assert cli.main(["access", "full"]) == 0
+    assert "bypassPermissions" in ask(True) and "--tools" not in seen[-1]
+    assert "bypassPermissions" not in ask(False) and "--tools" in seen[-1]  # side jobs stay narrow
