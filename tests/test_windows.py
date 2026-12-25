@@ -68,3 +68,15 @@ def test_native_claude_is_found_when_not_on_path(tmp_path, monkeypatch):
     monkeypatch.setattr(claude.shutil, "which",
                         lambda name: r"C:\npm\claude.cmd" if name == "claude" else None)
     assert claude.binary() == str(exe)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows install locations")
+def test_app_window_browser_is_found_off_path(tmp_path, monkeypatch):
+    from gm import ui
+    exe = tmp_path / "Google" / "Chrome" / "Application" / "chrome.exe"
+    exe.parent.mkdir(parents=True)
+    exe.touch()
+    monkeypatch.setenv("PATH", "")
+    for name in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"):
+        monkeypatch.setenv(name, str(tmp_path))
+    assert ui.app_browser() == str(exe)

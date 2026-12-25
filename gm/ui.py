@@ -294,6 +294,18 @@ def handler(app):
     return Handler
 
 
+def app_browser():
+    """A Chromium-family browser that can open the page as its own window, or None."""
+    names = ["google-chrome", "chromium", "microsoft-edge",
+             "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"]
+    if os.name == "nt":  # Windows browsers are not on PATH
+        roots = [os.environ.get(v) for v in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA")]
+        names += [os.path.join(root, *exe) for exe in (("Google", "Chrome", "Application", "chrome.exe"),
+                                                       ("Microsoft", "Edge", "Application", "msedge.exe"))
+                  for root in roots if root]
+    return next((c for c in names if shutil.which(c)), None)
+
+
 def serve(repo, port=8765, open_browser=True, window=False, talk=False):
     app = App(repo)
     server = ThreadingHTTPServer(("127.0.0.1", port), handler(app))
@@ -302,9 +314,7 @@ def serve(repo, port=8765, open_browser=True, window=False, talk=False):
     url = f"http://127.0.0.1:{server.server_port}/?t={app.token}"
     print(f"Yak: {url}\nCtrl-C to quit", flush=True)
     if window:
-        chrome = next((c for c in ("google-chrome", "chromium", "microsoft-edge",
-                                   "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
-                       if shutil.which(c)), None)
+        chrome = app_browser()
         if chrome:
             subprocess.Popen([chrome, f"--app={url}"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         else:
