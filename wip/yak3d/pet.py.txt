@@ -1,0 +1,79 @@
+"""The yak pet: which drawn frame to show this instant, what to call each session, and when it speaks up."""
+import zlib
+
+from .config import TOOL_ROOT
+
+FRAMES = TOOL_ROOT / "gm" / "pet"  # one PNG per clip, frames top to bottom; made by gm.pet_build
+WIDTH, HEIGHT, FPS = 276, 264, 15
+# clip: number of frames. Clips named *-in lead from rest into that mood.
+CLIPS = {"rest": 45, "peek": 36, "chew": 32, "yawn": 36,
+         "listening": 24, "thinking": 30, "talking": 30, "ok": 24, "done": 20, "snag": 24,
+         "listening-in": 4, "thinking-in": 4, "talking-in": 4, "ok-in": 4, "done-in": 4, "snag-in": 4}
+MOODS = [name for name in CLIPS if name + "-in" in CLIPS]
+# what it does when left alone
+IDLE = ["rest", "rest", "peek", "rest", "chew", "chew", "chew", "rest", "rest", "yawn", "rest", "peek", "rest"]
+IDLE_FRAMES = [(name, i) for name in IDLE for i in range(CLIPS[name])]
+
+
+def frame(mood, since, before="idle"):
+    """(clip, frame number) for a mood that began `since` seconds ago. before: the mood it came from."""
+    n = max(0, int(since * FPS))
+    lead = CLIPS.get(f"{before if mood == 'idle' else mood}-in", 0)
+    if n < lead:  # into the mood, or the same steps backwards out of it
+        return (f"{before}-in", lead - 1 - n) if mood == "idle" else (f"{mood}-in", n)
+    if mood == "idle":
+        return IDLE_FRAMES[(n - lead) % len(IDLE_FRAMES)]
+    return mood, (n - lead) % CLIPS[mood]
+
+
+def load(clip):
+    """A clip as (colour number of every pixel, four tables: that colour's blue, green, red and alpha)."""
+    data, at, found = (FRAMES / f"{clip}.png").read_bytes(), 8, {}
+    while at < len(data):
+        size, kind = int.from_bytes(data[at:at + 4], "big"), data[at + 4:at + 8]
+        found[kind], at = data[at + 8:at + 8 + size], at + 12 + size
+    rows, step = zlib.decompress(found[b"IDAT"]), WIDTH + 1  # each row starts with a filter byte, always 0 here
+    pixels = b"".join(rows[i + 1:i + step] for i in range(0, len(rows), step))
+    color, alpha = found[b"PLTE"], found[b"tRNS"]
+    faded = [bytes(color[i * 3 + k] * alpha[i] // 255 for i in range(256)) for k in (2, 1, 0)]
+    return pixels, (*faded, alpha)
+
+
+def picture(loaded, n):
+    """Frame n of a loaded clip as Windows blends it: blue, green and red already times alpha, then alpha."""
+    pixels, tables = loaded
+    size = WIDTH * HEIGHT
+    pixels, out = pixels[n * size:(n + 1) * size], bytearray(4 * size)
+    for k, table in enumerate(tables):
+        out[k::4] = pixels.translate(table)
+    return bytes(out)
+
+
+def names(listing):
+    """{session id: (what to call it, status)}, naming its project or place in the list when titles repeat."""
+    rows = [(repo["name"], s) for repo in listing for s in repo["sessions"] if not s["parent"]]
+    titles, seen, out = [s["title"] for _, s in rows], {}, {}
+    for repo, s in rows:
+        name = s["title"]
+        if titles.count(name) > 1:
+            name = f"{name} in {repo}"
+            seen[name] = seen.get(name, 0) + 1
+            if seen[name] > 1:
+                name += f", number {seen[name]}"
+        out[s["id"]] = (name, s["status"])
+    return out
+
+
+def changes(before, after):
+    """[(mood, line)] after statuses change, most pressing first. before and after map session title to status."""
+    out = []
+    for title, status in after.items():
+        if status == before.get(title, status):
+            continue
+        if status == "waiting":
+            out.append(("ok", f"{title} needs your OK, whenever you're ready."))
+        elif status == "error":
+            out.append(("snag", f"{title} hit a snag. Worth a look."))
+        elif status == "done" and before[title] == "working":
+            out.append(("done", f"{title} is done. Nice and easy."))
+    return sorted(out, key=lambda change: ("ok", "snag", "done").index(change[0]))
