@@ -4,7 +4,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from . import models, mcp, brain, claude, config, dashboard, floor, improve, loops, merge, picker, scheduler, scripts, side, skills
+from . import freedom, models, mcp, brain, claude, config, dashboard, floor, improve, loops, merge, picker, scheduler, scripts, side, skills
 from . import appstate
 from .appstate import Schedules, Store
 from .browser import Browser, normalize
@@ -78,7 +78,7 @@ class App:
             return {"repos": self.store.listing(), "repo": repo(), "account": self.account(),
                     "models": {k: {"label": m["label"], "id": m.get("id", ""), "effort": m["effort"]}
                                for k, m in c["models"].items()},
-                    "choices": models.CHOICES, "limit": claude.LAST_LIMIT, "tokens": tokens,
+                    "choices": models.CHOICES, "full": freedom.on(), "limit": claude.LAST_LIMIT, "tokens": tokens,
                     "failures": len(improve.open_incidents(c)), "schedules": self.schedules.all()}
         if path == "/api/events":
             runner = self.store.get(q["session"])

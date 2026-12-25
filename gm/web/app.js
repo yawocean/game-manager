@@ -298,7 +298,7 @@ function updateStatusbar() {
   const modelId = s?.lead?.id || lead.id, effort = s?.lead?.effort || lead.effort;
   const known = [...new Map(Object.values(S.boot.models).filter(m => m.id).map(m => [m.id, m.label])).entries()];
   const label = S.boot.choices[modelId] || known.find(k => k[0] === modelId)?.[1] || lead.label;
-  const sig = JSON.stringify([repo(), s?.brain, modelId, effort, s?.auto, s?.id, known, S.boot.models]);
+  const sig = JSON.stringify([repo(), s?.brain, modelId, effort, s?.auto, s?.id, known, S.boot.models, S.boot.full]);
   if (bar.dataset.sig === sig) return;
   bar.dataset.sig = sig;
   bar.replaceChildren(
@@ -329,7 +329,7 @@ function updateStatusbar() {
     }), {title: 'Second brain'}),
     h('span', {class: 'spacer'}),
     ...(s?.parent ? [h('span', {class: 'note'}, 'Side chat: read-only, decisions go to the Lead')] : [
-    btn([h('span', {}, 'Auto-run'), h('span', {class: 'badge' + (s?.auto ? ' hot' : '')}, s?.auto ? 'on' : 'off')],
+    btn([h('span', {}, 'Auto-run'), h('span', {class: 'badge' + (s?.auto || S.boot.full ? ' hot' : '')}, s?.auto || S.boot.full ? 'on' : 'off')],
       safe(() => setting({auto: !s?.auto})), {'aria-pressed': String(!!s?.auto), title: 'Run plans without asking. Merging always asks.'}),
     btn(label, e => modelMenu(e.currentTarget, modelId), {title: 'Models'}),
     btn([h('span', {}, effort[0].toUpperCase() + effort.slice(1)), h('span', {class: 'pill'}, h('i', {style: `width:${(EFFORTS.indexOf(effort) + 1) * 5.6}px`}))],

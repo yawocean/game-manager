@@ -2,7 +2,7 @@
 import os, re, secrets, shutil, subprocess, threading, time
 from pathlib import Path
 
-from . import brain, claude, config, scheduler, side, setup
+from . import freedom, brain, claude, config, scheduler, side, setup
 from .harness import Harness
 from .util import read_json, write_json, git
 
@@ -61,7 +61,7 @@ class Runner:
         self.harness.cfg = config.load(self.meta["repo"])  # `gm setup` may have run since
         lead = self.harness.cfg["models"]["lead"]
         lead.update({k: v for k, v in self.meta.get("lead", {}).items() if v})
-        self.harness.auto = self.meta.get("auto", False)
+        self.harness.auto = self.meta.get("auto", False) or freedom.on()
         self.harness.game = self.meta.get("game", "")
         return self.harness
 

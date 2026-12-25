@@ -82,8 +82,16 @@ class Harness:
         write_json(self.cfg.state / "lead.json", {"session": self.session})
         return r.data
 
+    def commit(self, why):
+        """Full access: save whatever is in the project, so workers start from it and nothing is lost."""
+        if freedom.on() and git(self.cfg.repo, "status", "--porcelain"):
+            git(self.cfg.repo, "add", "-A")
+            git(self.cfg.repo, "commit", "-q", "-m", f"Yak: {why}")
+            self.say("committed your project")
+
     def turn(self, message):
         answer = self.lead(message)
+        self.commit(message.strip().splitlines()[0][:60] if message.strip() else "changes")
         for attempt in (1, 2):
             self.say(answer["reply"])
             self.last_reply = answer["reply"]
@@ -99,7 +107,7 @@ class Harness:
                 answer = self.lead(f"The engine rejected that plan: {e}. Send a corrected one.")
         for t in tasks:
             self.say(f"  [{t.id}] {t.role} writes {', '.join(t.owned_paths)}\n      proof: {'; '.join(t.criteria)}")
-        if not self.auto and self.ask("Run this plan? [y/N] ").strip().lower() != "y":
+        if not (self.auto or freedom.on()) and self.ask("Run this plan? [y/N] ").strip().lower() != "y":
             return None
         with self.lock:
             if getattr(self.lock, "stopped", bool)():  # Stop landed between the plan and the workers
@@ -138,7 +146,10 @@ class Harness:
                    {"recipe": recipe, "tasks": [t.__dict__ for t in tasks]})
         sched = scheduler.from_config(self.cfg)
         self.jobs = [f"gm/{job}/{t.id}" for t in tasks]
-        base = worktrees.pin_base(self.cfg.repo)
+        # full access works on the branch you are on, like Claude Code; otherwise on main
+        target = git(self.cfg.repo, "rev-parse", "--abbrev-ref", "HEAD") if freedom.on() else "main"
+        self.commit("before workers")
+        base = worktrees.pin_base(self.cfg.repo, target)
         try:
             res = pool.dispatch(self.cfg, sched, job, tasks, base, say=self.say)
         except KeyboardInterrupt:
@@ -151,7 +162,7 @@ class Harness:
             self.say("failed: " + json.dumps(errors, indent=2)[:1500])
             return "failed"
         try:
-            cand = merge.integrate(self.cfg, job, [res[t.id]["branch"] for t in tasks])
+            cand = merge.integrate(self.cfg, job, [res[t.id]["branch"] for t in tasks], target)
         except RuntimeError as e:
             self.say(f"cannot integrate: {e}")
             return "failed"
@@ -167,7 +178,10 @@ class Harness:
         self.say("proving the combined commit…")
         packet = evidence.produce(self.cfg, job, recipe, base, cand["candidate"])
         scope = [p for t in tasks for p in t.owned_paths]
-        out = merge.admit(self.cfg, cand, packet, scope)
+        # your standing yes: a passing proof merges; anything protected is still left for you
+        changed = git(self.cfg.repo, "diff", "--name-only", "--no-renames", cand["target_sha"], cand["candidate"]).splitlines()
+        standing = freedom.on() and not any(under(p, self.cfg["policy"]["protected_paths"]) for p in changed)
+        out = merge.admit(self.cfg, cand, packet, scope, owner_approved=standing)
         verdict = read_json(packet / "packet.json")["verdict"]
         self.say(f"proof {verdict}: {packet / 'summary.md'}\npreview: {packet / 'preview.png'}")
         if out["admitted"]:
@@ -192,7 +206,7 @@ class Harness:
             return "blocked"
         state = "Your pass gates passed." if gated else "Nothing checked this: no pass gates are set for this project."
         self.say(f"{state}\nChanged: {', '.join(changed)}")
-        if self.ask(f"{state} Merge into your project? [y/N] ").strip().lower() != "y":
+        if not freedom.on() and self.ask(f"{state} Merge into your project? [y/N] ").strip().lower() != "y":
             self.say(f"not merged; the work is in commit {commit[:12]}")
             return "eligible"
         try:

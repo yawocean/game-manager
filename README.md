@@ -114,6 +114,9 @@ any command without asking, like bypass mode in Claude Code. `access limited` tu
 can reach your whole user account, and nothing here can undo a deletion: keep the project committed
 and backed up. The Lead works directly in your project, so its own edits skip proof and pass gates.
 Worker results are still checked, and files outside their owned paths are still not imported.
+Everything runs by itself: plans start without asking, your project is committed (locally, never
+pushed), and work that passes its checks merges into the branch you are on. Failed checks, edit
+conflicts and changes to protected files are still left for you.
 
 ## Apps over MCP (Roblox Studio, Blender, ...)
 

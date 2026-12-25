@@ -1,5 +1,7 @@
 import sys
 
+import pytest
+
 from gm import cli, gates
 from gm.util import git
 
@@ -47,4 +49,26 @@ def test_code_work_reaches_the_project_only_when_the_owner_says_and_never_over_e
     (repo / "x.lua").write_text("mine, not committed")
     assert h.offer(cand, True) == "refused" and (repo / "x.lua").read_text() == "mine, not committed"
     (repo / "x.lua").unlink()
+    assert h.offer(cand, True) == "merged" and (repo / "x.lua").read_text() == "new"
+
+
+def test_full_access_commits_and_merges_without_asking(tmp_path):
+    from gm import freedom
+    from gm.demo import make_sandbox
+    from gm.harness import Harness
+    repo = make_sandbox(tmp_path / "repo", None).repo
+    h = Harness(repo, ask=lambda q: pytest.fail(f"asked: {q}"), say=lambda t: None)
+    (repo / "mine.lua").write_text("uncommitted")
+    h.commit("off")  # limited access touches nothing
+    assert git(repo, "status", "--porcelain")
+    freedom.switch(True)
+    h.commit("my work")
+    assert not git(repo, "status", "--porcelain")
+    start = git(repo, "rev-parse", "HEAD")
+    git(repo, "checkout", "-q", "-b", "work")
+    (repo / "x.lua").write_text("new")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "work")
+    cand = {"target_sha": start, "candidate": git(repo, "rev-parse", "HEAD")}
+    git(repo, "checkout", "-q", "main")
     assert h.offer(cand, True) == "merged" and (repo / "x.lua").read_text() == "new"
