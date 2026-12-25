@@ -31,12 +31,15 @@ def at(px, py, r=0, sx=1, sy=1, x=0, y=0):
 
 
 class Yak:
-    """States: idle, walk, talk, listen, think, work, happy, ask, snag, sleep."""
+    """States: idle, walk, talk, listen, think, work, happy, ask, snag, sleep. `dir` is where it is headed, 1 for right.
+    `yaw` is where it faces: 0 at you, 90 right, 180 away. It has a drawing for each side of the yak, and
+    turns through them. `shape` is a view for a pose of its own, such as lying down."""
 
     def __init__(self, seed=7):
         self.t, self.walk, self.state, self.since, self.seed, self.dir = 0, 0, "idle", 0, seed, 1
         self.blink, self.glance, self.flick, self.breeze, self.gx = 2, 3, 2.5, 4, 0
         self.habit, self.began, self.next = "", 0, 5
+        self.yaw, self.spin, self.shape, self.to, self.fold = 45.0, 0.0, "", "", 0.0
         self.x = {k: 1.0 if k == "open" else 0.0 for k in ART["springs"]}
         self.v = dict.fromkeys(ART["springs"], 0.0)
 
@@ -101,6 +104,7 @@ class Yak:
         elif self.state == "sleep":
             go.update(shut=1, open=0, headRot=6 + 1.2 * wave(t, .16), headY=46 + 12 * wave(t, .16),
                       squash=-.035 + .022 * wave(t, .16), tail=2 * wave(t, .16) - 4)
+        self.turn(go, dt)
         if go["open"] and t > self.blink:
             go["open"] = 0
             if t > self.blink + .1:
@@ -112,14 +116,46 @@ class Yak:
             v[k] += ((want - self.x[k]) * a - v[k] * b) * dt
             self.x[k] += v[k] * dt
 
+    def turn(self, go, dt):
+        """Turn towards where it is headed on small steps, and get into or out of a pose."""
+        views, q = ART["views"], self.since
+        want = {"sleep": "L", "work": "W", "idle": "T" if q % 60 > 14 else ""}.get(self.state, "")
+        want = want if want in views else ""
+        aim = 78 if self.state == "walk" else views[self.shape or want]["yaw"] if self.shape or want else 45
+        off = self.dir * aim - self.yaw
+        if self.shape != want and not self.fold and abs(off) < 6:
+            same = self.shape and want and views[self.shape]["yaw"] == views[want]["yaw"]
+            self.to, self.fold = want if same or not self.shape else "", dt
+        if self.fold:
+            was, self.fold = self.fold, self.fold + dt / .5
+            if was < .5 <= self.fold:
+                self.shape = self.to
+            if self.fold >= 1:
+                self.fold = 0.0
+        self.spin += (clamp(off * 6, -250, 250) - self.spin) * min(1, 12 * dt)
+        self.yaw += self.spin * dt
+        step = clamp(abs(self.spin) / 150, 0, 1)
+        if self.state != "walk":
+            self.walk += dt * 2 * step
+            go["gait"] = max(go["gait"], .8 * step)
+            go["y"] -= 16 * step * abs(math.sin(self.walk * TAU))
+        go["gust"] += .35 * step
+
+    def stride(self, width):
+        """Pixels a second to move a yak this wide, so its feet do not slide."""
+        facing = abs(self.yaw - 360 * math.floor((self.yaw + 180) / 360))
+        return self.dir * width * .27 * self.x["gait"] if self.state == "walk" and facing > 55 else 0
+
     def fidget(self, go, h):
         """Small habits while nothing is going on, one at a time."""
         def arc(long):
             return math.sin(math.pi * clamp(h / long, 0, 1)) ** 2
         if self.t > self.next:
-            self.habit = ("shake", "stretch", "peer", "nod", "wink", "stomp")[math.floor(self.rand() * 6)]
+            self.habit = ("shake", "stretch", "peer", "nod", "wink", "stomp", "twirl")[math.floor(self.rand() * 7)]
             self.began, h = self.t, 0
             self.next = self.t + 5 + self.rand() * 5
+            if self.habit == "twirl" and not self.shape:  # all the way round, tail to nose
+                self.yaw -= 360 * self.dir
         if self.habit == "shake" and h < 1.1:  # shakes its fringe out
             go["headRot"] += 12 * arc(1.1) * wave(h, 3.4)
             go["gust"] = .7 * arc(1.1)
@@ -147,40 +183,69 @@ class Yak:
         elif self.habit == "stomp" and h < .9:
             go["y"] = -30 * abs(math.sin(h / .45 * math.pi))
 
+    def seen(self):
+        """The drawing to show for where it faces: (name, 1 or -1 for its other side, degrees past that drawing)."""
+        a = self.yaw - 360 * math.floor((self.yaw + 180) / 360)
+        b = abs(a)
+        name = self.shape or ("F" if b < 22 else "H" if b < 62 else "S" if b < 104 else "Q" if b < 155 else "B")
+        yaw = ART["views"][name]["yaw"]
+        other = 1 if yaw in (0, 180) else -1 if (a < 0) != (yaw < 0) else 1
+        past = a * other - yaw
+        return name, other, clamp(past + 360 if past < -180 else past, -30, 30)
+
     def pose(self):
         """Every layer to draw, back to front: (name, matrix, opacity)."""
         v, t, p = self.x, self.t, self.walk * TAU
-        flip, hop = at(755, 1640, 0, self.dir, 1), min(v["y"], 0) * (1 - v["gait"])
-        whole = mul(flip, at(755, 1650, 0, 1 - v["squash"] * .8, 1 + v["squash"], 0, hop))
-        body = mul(whole, at(700, 1450, v["lean"] * .55, 1, 1, 0, v["y"] - hop))
-        head = mul(body, at(860, 900, v["headRot"], 1, 1, v["headX"], v["headY"]))
-        joints = {"body": body, "head": head, "half": mul(body, at(700, 860, v["headRot"] * .4, 1, 1, 0, v["headY"] * .4)),
-                  "tail": mul(body, at(330, 1090, v["tail"])),
-                  "nose": mul(head, at(1190, 910, 0, 1, 1 - v["mouth"] * .05, v["look"] * .25, -v["mouth"] * 5)),
-                  "eyes": mul(head, at(1090, 760, 0, 1, 1, v["look"], v["lookY"])),
-                  "mouth": mul(head, at(1190, 955, 0, .55 + .45 * v["mouth"], clamp(v["mouth"], 0, 1.15), v["look"] * .25, 0))}
-        for i, (x, y, o, swing) in enumerate(((640, 1380, 0, 12), (1040, 1300, math.pi, 12), (440, 1220, math.pi, 9.5),
-                                              (810, 1240, 0, 9.5))):
-            joints[f"leg{i}"] = mul(whole, at(x, y, -math.sin(p + o) * swing * v["gait"], 1, 1, 0,
-                                              -max(0, math.cos(p + o)) * 30 * v["gait"]))
+        name, other, past = self.seen()
+        view = ART["views"][name]
+        side, nod = view["side"], view.get("nod", 1)  # some poses hardly move the head
+        slide = math.sin(math.radians(past))  # near parts slide further than far ones as it turns
+        lead = math.sin(math.radians(clamp(past + self.spin * other * .04, -34, 34)))  # the head goes first
+        (hx, hy), (nx, ny), (mx, my) = view["hip"], view["nose"], view["mouth"]
+        flip, hop = at(755, 1640, 0, other, 1), min(v["y"], 0) * (1 - v["gait"])
+        tall = 1 + v["squash"] - .2 * math.sin(math.pi * self.fold) ** 2
+        whole = mul(flip, at(755, 1650, 0, 1.8 - tall * .8, tall, 0, hop))
+        body = mul(whole, at(hx, hy, v["lean"] * .55 * side, 1, 1, 0, v["y"] - hop))
+        head = mul(body, at(*view["neck"], v["headRot"] * side * nod, 1, 1, v["headX"] * side * nod, v["headY"] * nod))
+        look = v["look"] * side
+        mouth = mul(head, at(mx, my, 0, .55 + .45 * v["mouth"], clamp(v["mouth"], 0, 1.15), look * .25, 0))
+        eyes = mul(head, at(*view["eyes"], 0, 1, 1, look, v["lookY"]))
+        joints = {"body": body, "head": head, "half": mul(body, at(*view["half"], v["headRot"] * .4 * side, 1, 1, 0, v["headY"] * .4)),
+                  "tail": mul(body, at(*view["tail"], v["tail"] * side)),
+                  "nose": mul(head, at(nx, ny, 0, 1, 1 - v["mouth"] * .05, look * .25, -v["mouth"] * 5)),
+                  "open": eyes, "happy": eyes, "shut": eyes, "mouth": mouth, "whole": whole,
+                  "arm": mul(body, at(*view["legs"][2][:2], 2.6 * clamp(wave(t, .23) + .5, 0, 1) * wave(t, 3.6)))}
+        for i, (x, y, o, swing) in enumerate(view["legs"]):
+            joints[f"leg{i}"] = mul(whole, at(x, y, -math.sin(p + o * TAU) * swing * v["gait"], 1, 1, 0,
+                                              -max(0, math.cos(p + o * TAU)) * 30 * v["gait"]))
         lift = 1 + v["y"] * .0016
-        out = [("shadow", mul(flip, at(755, 1640, 0, lift, lift)), clamp(1 + v["y"] * .004, .5, 1))]
-        for name, joint, x, y, wind, hang in ART["layers"]:
-            m = joints[joint]
-            if wind or hang:
+        out = []
+        for part, joint, x, y, wind, hang, near in view["layers"]:
+            if joint == "shadow":
+                out.append((part, at(755, 1640, 0, lift, lift), clamp(1 + v["y"] * .004, .5, 1)))
+                continue
+            if joint == "float":  # a z drifting up from a sleeper
+                up = (t * .3 + wind) % 1
+                out.append((part, mul(flip, at(x, y, 7 * wave(t, .4, wind), (.6 + .4 * up) * other, .6 + .4 * up, 50 * up - 20,
+                                                90 - 170 * up)), math.sin(math.pi * up)))
+                continue
+            if joint == "spark":
+                on = clamp(3 * wave(t - wind, .3) - 1.7, 0, 1)
+                if on > 0:
+                    out.append((part, mul(whole, at(x, y, 0, .75 + .25 * on, .75 + .25 * on)), on))
+                continue
+            if (joint == "open" and (v["happy"] > .5 or v["shut"] > .5)) or (joint == "happy" and v["happy"] <= .5) \
+                    or (joint == "shut" and (v["shut"] <= .5 or v["happy"] > .5)) or (joint == "mouth" and v["mouth"] < .06):
+                continue
+            m = mul(joints[joint], (1, 0, 0, 1, near * (slide if joint in ("body", "tail", "whole", "arm") or joint[:3] == "leg" else lead), 0))
+            if joint == "open":  # here wind marks the eye that winks
+                o = clamp(v["open"], .07, 1.06)
+                m = mul(m, at(x, y, 0, 1 + (1 - o) * .12, max(.07, o * (1 - v["wink"] * wind))))
+            elif wind or hang:
                 drift = wave(t, .34, x * .006) + .45 * wave(t, .81, x * .011)
                 gust = v["gust"] * (1.1 + wave(t, 1.9, -x * .005))
-                m = mul(m, at(x, y, wind * .55 * (drift + gust * .9) + hang * v["hair"] * .9))
-            if name == "eyes":
-                o = clamp(v["open"], .07, 1.06)
-                wide = 1 + (1 - o) * .12
-                if v["happy"] <= .5 and v["shut"] <= .5:
-                    out += [("eyeL", mul(m, at(970, 787, 0, wide, max(.07, o * (1 - v["wink"])))), 1), ("eyeR", mul(m, at(1223, 715, 0, wide, o)), 1)]
-                continue
-            if (name == "eyesHappy" and v["happy"] <= .5) or (name == "mouth" and v["mouth"] < .06) \
-                    or (name == "eyesShut" and (v["shut"] <= .5 or v["happy"] > .5)):
-                continue
-            out.append((name, m, 1))
+                m = mul(m, at(x, y, wind * .55 * (drift + gust * .9) + hang * v["hair"] * .9 * side))
+            out.append((part, m, 1))
         return out
 
 

@@ -78,6 +78,7 @@ class Overlay:
         self.pet_window, self.bubble_window, self.area = pet_window, bubble_window, area
         self.last, self.busy_at, self.feeling, self.feel_until = time.time(), time.time(), None, 0
         self.alpha, self.pop, self.pop_v, self.words = 1.0, 0.0, 0.0, None
+        self.away, self.stroll_to, self.stroll_at = 0.0, None, time.time() + 20  # pixels left of its corner
         # cursor windows are made as they are needed, one per agent and one for Yak
         self.make, self.cursors, self.goal, self.goal_until = type(pet_window), {}, None, 0
 
@@ -87,7 +88,7 @@ class Overlay:
         want = {}
         acting = now < self.goal_until
         if acting or s["listening"] or now < self.talk_until:  # at its work, else resting by the yak
-            x, y = self.goal if acting else (right - 250 * scale, bottom - 150 * scale)
+            x, y = self.goal if acting else (right - self.away - 250 * scale, bottom - 150 * scale)
             want["yak"] = ("Yak", cursors.YAK, x, y)
         for i, (label, state) in enumerate(self.rows[:6]):
             color = "#ffb020" if state == "waiting" else cursors.COLORS[i % len(cursors.COLORS)]
@@ -95,7 +96,7 @@ class Overlay:
                                   (90 + i * 62) * scale + 10 * math.cos(now * 1.7 + i))
         for key, (label, color, x, y) in want.items():
             if key not in self.cursors:
-                start = (right - 250 * scale, bottom - 150 * scale) if key == "yak" else (x, y)
+                start = (right - self.away - 250 * scale, bottom - 150 * scale) if key == "yak" else (x, y)
                 self.cursors[key] = (self.make(), cursors.Flight(*start))
             window, flight = self.cursors[key]
             if key == "yak":
@@ -142,12 +143,31 @@ class Overlay:
             self.busy_at = now
         return busy or ("sleep" if now - self.busy_at > 240 else "idle")
 
+    def stroll(self, now, step):
+        """Now and then, with nothing going on, it walks along the bottom right of the screen and back."""
+        if self.stroll_to is None and now > self.stroll_at:
+            reach = 0.22 * (self.area[2] - self.area[0])
+            self.stroll_to = 0 if self.away > reach / 2 else reach * (0.6 + 0.4 * self.yak.rand())
+        if self.stroll_to is None:
+            return "idle"
+        self.yak.dir = -1 if self.stroll_to > self.away else 1
+        self.away -= self.yak.stride(self.painter.width) * step
+        if (self.stroll_to - self.away) * self.yak.dir >= 0:
+            self.stroll_to, self.stroll_at, self.yak.dir = None, now + 35 + 35 * self.yak.rand(), -1
+        return "walk"
+
     def paint_yak(self, now):
         step, self.last = min(0.1, now - self.last), now
-        self.yak.set(self.state_of(now))
+        state = self.state_of(now)
+        if state == "idle":
+            state = self.stroll(now, step)
+        else:  # it stops where it is and looks at the middle of the screen
+            self.stroll_to, self.yak.dir = None, -1
+            self.stroll_at = max(self.stroll_at, now + 12)
+        self.yak.set(state)
         self.yak.step(step)
         (w, h), (_, _, right, bottom) = self.painter.size, self.area
-        x, y = right - w + round(14 * self.scale), bottom - h
+        x, y = right - w + round(14 * self.scale - self.away), bottom - h
         px, py = self.root.winfo_pointerxy()
         near = x < px < x + w and y < py < y + h
         self.alpha += ((0.22 if near else 1) - self.alpha) * min(1, step * 10)  # fades while you work under it
@@ -172,7 +192,7 @@ class Overlay:
         if abs(size - 1) > 0.004:
             picture = picture.resize((round(picture.width * size), round(picture.height * size)))
         pad, (_, _, right, bottom) = bubble.PAD * self.scale * size, self.area
-        x = right - 20 * self.scale - picture.width + pad
+        x = max(self.area[0], right - self.away - 20 * self.scale - picture.width + pad)
         y = bottom - 246 * self.scale - picture.height + pad + 14 * self.scale * (1 - self.pop)
         self.bubble_window.show(picture, x, max(y, self.area[1]), min(1, max(0, self.pop)))
 

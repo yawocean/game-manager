@@ -31,7 +31,9 @@ def test_the_app_and_the_overlay_move_the_same_yak():
 def corners(yak):
     """Where each layer's corners land, in drawing units."""
     out = {}
-    for name, m, _ in yak.pose():
+    for name, m, seen in yak.pose():
+        if seen < .1:
+            continue  # a sleeper's z starts again from below once it has faded out
         _, _, w, h, x, y = (v / pet.ART["k"] for v in pet.ART["parts"][name])
         out[name] = [(m[0] * px + m[2] * py + m[4], m[1] * px + m[3] * py + m[5]) for px in (x, x + w) for py in (y, y + h)]
     return out
@@ -135,6 +137,47 @@ def test_overlay_yak_is_small_and_stands_on_the_taskbar(screen):
     screen.mouse = (x + 100, y + 150)
     screen.run_for(1)
     assert screen.pet_window.opacity < 0.3  # out of the way of what is under it
+
+
+def test_it_turns_through_real_views_and_never_flips():
+    yak, seen = pet.Yak(3), []
+    yak.next = 1e9
+    yak.yaw -= 360  # the long way round
+    for _ in range(90):
+        yak.step(1 / 30)
+        seen.append(yak.seen()[:2])
+    order = [v for i, v in enumerate(seen) if not i or v != seen[i - 1]]
+    assert [name for name, _ in order] == list("HSQBQSHFH")
+    for turn in (-1, 1):
+        yak.dir = turn
+        for _ in range(45):
+            yak.step(1 / 30)
+            seen.append(yak.seen()[:2])
+    for (name, side), (then, other) in zip(seen, seen[1:]):
+        assert name != then or side == other  # the same drawing never swaps sides on the spot
+
+
+def test_poses_for_sleep_work_and_sitting():
+    yak = pet.Yak(3)
+    yak.next = 1e9
+    for state, shape, seconds in (("work", "W", 2), ("sleep", "L", 2), ("idle", "", 2), ("idle", "T", 16), ("talk", "", 3)):
+        yak.set(state)
+        for _ in range(seconds * 30):
+            yak.step(1 / 30)
+        assert yak.shape == shape and yak.fold == 0, state
+    assert abs(yak.yaw - 45) < 3
+
+
+def test_overlay_yak_strolls_in_its_part_of_the_screen(screen):
+    where, faces = [], set()
+    for _ in range(150):
+        screen.run_for(1)
+        screen.busy_at = overlay.time.time()  # not long enough to doze off
+        where.append(screen.pet_window.place[0] + screen.painter.size[0] / 2)
+        faces.add(screen.yak.seen()[:2])
+    assert min(where) > 1920 * 0.6 and max(where) - min(where) > 200
+    assert {("S", 1), ("S", -1)} <= faces  # there and back, side on
+    assert screen.yak.dir == -1 or screen.stroll_to is not None
 
 
 def test_overlay_moods_and_bubble(screen):
