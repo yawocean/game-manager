@@ -1,9 +1,10 @@
 """The Windows process-tree code runs on any OS through psutil, so it is tested everywhere."""
 import subprocess, sys, time
+from pathlib import Path
 
 import pytest
 
-from gm import osproc
+from gm import config, osproc
 
 psutil = pytest.importorskip("psutil")
 
@@ -80,3 +81,24 @@ def test_app_window_browser_is_found_off_path(tmp_path, monkeypatch):
     for name in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"):
         monkeypatch.setenv(name, str(tmp_path))
     assert ui.app_browser() == str(exe)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows screen scaling")
+def test_screen_control_clicks_in_screenshot_pixels():
+    """In a fresh process, as `yak ui --voice` is: screen size must match what a screenshot sees."""
+    code = ("import ctypes; from PIL import ImageGrab; from gm import control; control.Desktop();"
+            "m = ctypes.windll.user32.GetSystemMetrics;"
+            "assert ImageGrab.grab().size == (m(0), m(1)), (ImageGrab.grab().size, m(0), m(1))")
+    subprocess.run([sys.executable, "-c", code], check=True, cwd=str(config.TOOL_ROOT))
+
+
+def test_real_piper_voice_makes_sound():
+    """Runs only where a voice has been downloaded; checks the options piper is really given."""
+    from gm import speech
+    home = Path.home() / ".config" / "gm" / "voices" / f"{speech.DEFAULT}.onnx"
+    piper = pytest.importorskip("piper")
+    if not home.is_file():
+        pytest.skip("no voice downloaded")
+    voice = piper.PiperVoice.load(home)
+    options = {"syn_config": piper.SynthesisConfig(length_scale=1.08, noise_scale=0.75, noise_w_scale=1.05)}
+    assert sum(len(c.audio_int16_bytes) for c in voice.synthesize("Hello there.", **options)) > 10000

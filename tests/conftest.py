@@ -15,6 +15,12 @@ def blender_ok():
 needs_blender = pytest.mark.skipif(not blender_ok(), reason="no Blender configured")
 
 
+@pytest.fixture(autouse=True)
+def own_app_home(tmp_path_factory, monkeypatch):
+    """Tests must never write into the owner's saved repos, sessions or voice choice."""
+    monkeypatch.setenv("GM_HOME", str(tmp_path_factory.mktemp("gm-home")))
+
+
 @pytest.fixture
 def sandbox(tmp_path):
     return demo.make_sandbox(tmp_path / "repo", None)

@@ -95,6 +95,8 @@ class Desktop:
         import ctypes
         from ctypes import wintypes
         self.ctypes, self.user32 = ctypes, ctypes.windll.user32
+        # screenshots are real pixels; without this, clicks on a scaled screen land short
+        self.user32.SetProcessDPIAware()
 
         class Key(ctypes.Structure):
             _fields_ = [("vk", wintypes.WORD), ("scan", wintypes.WORD), ("flags", wintypes.DWORD),
