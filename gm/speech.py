@@ -45,7 +45,12 @@ class PiperSpeaker:
             import sounddevice
             voice = PiperVoice.load(folder() / f"{name}.onnx")
             output = lambda rate: sounddevice.RawOutputStream(samplerate=rate, channels=1, dtype="int16")
-        self.voice, self.output = voice, output
+        self.voice, self.output, self.options = voice, output, {}
+        try:  # a touch slower and less even than the default reads as a person
+            from piper import SynthesisConfig
+            self.options = {"syn_config": SynthesisConfig(length_scale=1.06, noise_w_scale=0.9)}
+        except ImportError:
+            pass
         self.lines, self.turn = queue.Queue(), 0
         threading.Thread(target=self._run, daemon=True).start()
 
@@ -62,7 +67,7 @@ class PiperSpeaker:
             if turn != self.turn:
                 continue
             try:
-                for chunk in self.voice.synthesize(text):
+                for chunk in self.voice.synthesize(text, **self.options):
                     if chunk.sample_rate != rate:
                         rate, stream = chunk.sample_rate, self.output(chunk.sample_rate)
                         stream.start()
@@ -71,5 +76,8 @@ class PiperSpeaker:
                         if turn != self.turn:
                             break
                         stream.write(data[i:i + 4096])
+                if rate and turn == self.turn:  # a breath: longer after a sentence than a clause
+                    seconds = 0.24 if text.rstrip().endswith((".", "!", "?")) else 0.1
+                    stream.write(bytes(int(rate * seconds) * 2))
             except Exception as e:
                 print(f"speech failed: {e}", file=sys.stderr, flush=True)

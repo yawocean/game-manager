@@ -187,7 +187,7 @@ function renderSidebar(force) {
       h('span', {class: 'spacer'}),
       h('div', {class: 'seg'}, h('span', {class: 'thumb'}), ibtn('chat', 'Chat', () => setMode('chat')), ibtn('code', 'Code', () => setMode('code')))),
     h('nav', {class: 'nav'}, nav('New', 'plus', 'new'), nav('Search', 'search', 'search'), nav('Scheduled', 'clock', 'scheduled', b.schedules.length || 0),
-      nav('Your library', 'library', 'library'), nav('Plugins & skills', 'plug', 'plugins'),
+      nav('Dashboard', 'proof', 'dashboard'), nav('Your library', 'library', 'library'), nav('Plugins & skills', 'plug', 'plugins'),
       btn([icon('more'), 'More', b.failures ? h('span', {class: 'badge hot'}, String(b.failures)) : null], e => menu(e.currentTarget, [
         {label: 'Usage, jobs & failures', icon: 'proof', hint: b.failures ? b.failures + ' open' : '', run: () => go('status')},
         {label: 'Fix open failures', disabled: !b.failures, run: () => { go('session'); return send('/improve'); }},
@@ -218,8 +218,8 @@ function header(title) {
     paneBtn('terminal', 'term', 'Terminal'), paneBtn('brain', 'brain', 'Second brain'), paneBtn('proof', 'proof', 'Proof'));
 }
 function renderMain() {
-  const views = {session: sessionView, search: searchView, scheduled: scheduledView, library: libraryView, plugins: pluginsView, status: statusView, shortcuts: shortcutsView};
-  const titles = {session: current()?.title || 'New session', search: 'Search', scheduled: 'Scheduled tasks', library: 'Your library', plugins: 'Plugins & skills', status: 'Usage, jobs & failures', shortcuts: 'Keyboard shortcuts'};
+  const views = {dashboard: body => dashboardView(body), session: sessionView, search: searchView, scheduled: scheduledView, library: libraryView, plugins: pluginsView, status: statusView, shortcuts: shortcutsView};
+  const titles = {dashboard: 'Dashboard', session: current()?.title || 'New session', search: 'Search', scheduled: 'Scheduled tasks', library: 'Your library', plugins: 'Plugins & skills', status: 'Usage, jobs & failures', shortcuts: 'Keyboard shortcuts'};
   const body = h('div', {class: 'col'});
   syncPane();
   $('#main').replaceChildren(header(titles[S.view]), h('div', {class: 'scroll', id: 'scroll'}, body));

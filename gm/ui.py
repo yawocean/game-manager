@@ -4,7 +4,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from . import brain, claude, config, improve, merge, scheduler, side, skills
+from . import brain, claude, config, dashboard, improve, merge, scheduler, side, skills
 from .appstate import Schedules, Store
 from .browser import Browser, normalize
 from .util import git, read_json
@@ -146,6 +146,8 @@ class App:
             return {"recipes": sorted(p.stem for p in (c.repo / "recipes").glob("*.json")),
                     "rules": sorted(p.stem for p in (c.repo / "rules").glob("*.json")),
                     "lessons": improve.pitfalls(c.repo)}
+        if path == "/api/dashboard":
+            return dashboard.build(self.store, self.schedules, repo())
         if path == "/api/state":
             c = cfg()
             return {"jobs": scheduler.from_config(c).snapshot()["jobs"], "usage": claude.usage(c.state),
@@ -156,6 +158,11 @@ class App:
     # ---- actions ------------------------------------------------------------------------
     def act(self, name, a):
         store = self.store
+        if name == "fire":
+            branch = str(a["branch"])
+            if not branch.startswith("gm/"):
+                raise ValueError("not a worker branch")
+            return {"stopped": scheduler.from_config(config.load(store.repo(a.get("repo")))).stop(branch)}
         if name == "new_session":
             return {"id": store.new_session(a.get("repo"), **({"game": a["game"]} if a.get("game") else {}))}
         if name == "send":
@@ -276,7 +283,7 @@ def handler(app):
                 if not self.allowed(q.get("t")):
                     return self.reply(403, {"error": "open the URL printed by `gm ui`"})
                 return self.reply(200, (WEB / "index.html").read_bytes(), TYPES[".html"])
-            if url.path in ("/style.css", "/app.js", "/logo.svg") and self.local():  # static, holds no secrets
+            if url.path in ("/style.css", "/app.js", "/logo.svg", "/dashboard.js", "/dashboard.css") and self.local():  # static, holds no secrets
                 f = WEB / url.path[1:]
                 return self.reply(200, f.read_bytes(), TYPES[f.suffix])
             if not self.allowed(self.headers.get("X-Token")):

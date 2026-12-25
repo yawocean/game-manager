@@ -102,4 +102,5 @@ def test_voice_choice_and_hush(tmp_path, monkeypatch):
     s.lines.put((s.turn - 1, "old"))
     s.say("two")
     time.sleep(0.2)
-    assert written == [b"one", b"two"]
+    assert [b for b in written if b.strip(bytes(1))] == [b"one", b"two"]
+    assert len(written) == 4 and not written[1].strip(bytes(1))  # a pause follows each line

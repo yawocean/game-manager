@@ -69,6 +69,12 @@ round talk button sits above the taskbar: click, speak, click again. The font is
 installed; Apple does not license it for Windows, so Cascadia or Consolas is used there.
 The window and the button have not been run on real Windows.
 
+## Dashboard
+
+Sidebar → Dashboard: share of tasks done, outstanding and finished worker tasks, what each session
+last did, scheduled tasks, per-game counts and workflow metrics. Re-prompt, view the work, or fire a
+running worker from the table. Everything is read from local records; nothing calls a model.
+
 ## Voice and overlay (Windows)
 
 `pip install -r requirements-voice.txt`, then `yak ui --voice`. Hold Ctrl+Alt+Space, speak, let go.
