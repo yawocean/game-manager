@@ -1,6 +1,6 @@
 """Second brain (LLM Wiki pattern). Index, log, graph, lint and job records are plain Python,
 so the brain grows after every job without a single model call."""
-import json, re, shutil, time
+import contextlib, contextvars, json, re, shutil, time
 from pathlib import Path
 
 from .config import TOOL_ROOT
@@ -11,8 +11,38 @@ GENERATED = {"index", "log"}
 KINDS = ("sources", "entities", "concepts", "jobs", "lessons")
 
 
+_current = contextvars.ContextVar("brain", default="")
+
+
+@contextlib.contextmanager
+def use(name):
+    """Pick one of this repo's brains for the calling thread. "" is the main one. Every brain lives
+    inside its own repo, so no brain is ever visible to another project."""
+    if name and not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,59}", name):
+        raise ValueError("bad brain name")
+    token = _current.set(name or "")
+    try:
+        yield
+    finally:
+        _current.reset(token)
+
+
 def root(repo):
-    return Path(repo) / "brain"
+    name = _current.get()
+    return Path(repo) / "brain" / "brains" / name if name else Path(repo) / "brain"
+
+
+def names(repo):
+    extra = Path(repo) / "brain" / "brains"
+    return [""] + sorted(p.name for p in extra.iterdir() if p.is_dir()) if extra.is_dir() else [""]
+
+
+def create(repo, title):
+    name = slug(title)
+    with use(name):
+        if init(repo):
+            commit(repo, f"new brain {name}")
+    return name
 
 
 def init(repo):
@@ -22,10 +52,10 @@ def init(repo):
         if src.is_file() and not dest.exists():
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(src, dest)
-            made.append(f"brain/{src.relative_to(seed).as_posix()}")
+            made.append(dest.relative_to(repo).as_posix())
     if made:
         index(repo)
-        made.append("brain/wiki/index.md")
+        made.append((root(repo) / "wiki" / "index.md").relative_to(repo).as_posix())
     return made
 
 

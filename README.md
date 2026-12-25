@@ -25,6 +25,11 @@ files, changes, terminal, second-brain graph, proof. The bottom bar picks repo, 
 effort and auto-run. Your Claude Code skills and plugins load into the Lead and workers, which also
 loads your user settings and their hooks; an API key set there would override the subscription.
 
+Each new session asks which game it is for: one session per game per repo, with its own brain under
+`brain/brains/<game>/`, and the engine rejects plans that write outside `assets/<game>/` (or
+`recipes/`). A repo can hold several brains; none is visible to another repo. The Lead is told not
+to read other games' brains, but that part is an instruction, not a sandbox.
+
 Not built: voice, desktop overlay, computer control, cloud or VM execution, Projects.
 
 

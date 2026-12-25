@@ -2,7 +2,7 @@
 import os, re, secrets, shutil, subprocess, threading, time
 from pathlib import Path
 
-from . import claude, config, scheduler, side
+from . import brain, claude, config, scheduler, side
 from .harness import Harness
 from .util import read_json, write_json
 
@@ -57,6 +57,7 @@ class Runner:
         lead = self.harness.cfg["models"]["lead"]
         lead.update({k: v for k, v in self.meta.get("lead", {}).items() if v})
         self.harness.auto = self.meta.get("auto", False)
+        self.harness.game = self.meta.get("game", "")
         return self.harness
 
     def ask(self, question):
@@ -102,7 +103,8 @@ class Runner:
                     continue
                 h = self._harness()
                 before = len(self.meta["events"])
-                h.handle(side.with_notes(self.meta, line))
+                with brain.use(self.meta.get("brain", "")):
+                    h.handle(side.with_notes(self.meta, line))
                 failed = any(e["text"].startswith(("error:", "failed:")) for e in self.meta["events"][before:])
                 self.meta.update(lead_session=h.session, status="error" if failed else "done")
             except Exception as e:
@@ -180,7 +182,16 @@ class Store:
                 write_json(self.dir / "sessions" / f"{meta['id']}.json", meta)
 
     def new_session(self, repo, title="New session", **extra):
-        meta = {"id": secrets.token_hex(6), "repo": self.repo(repo), "title": title, "events": [],
+        repo, game = self.repo(repo), str(extra.pop("game", "")).strip()[:40]
+        if game and not extra.get("parent"):
+            key = brain.slug(game)
+            if not extra.get("scheduled") and any(
+                    r.meta["repo"] == repo and r.meta.get("game") == key and not r.meta.get("parent")
+                    and not r.meta.get("scheduled") for r in list(self.runners.values())):
+                raise ValueError(f"{game} already has a session: each session is for a different game")
+            extra.update(game=key, brain=brain.create(repo, key))
+            title = game if title == "New session" else title
+        meta = {"id": secrets.token_hex(6), "repo": repo, "title": title, "events": [],
                 "updated": time.time(), "status": "idle", **extra}
         with self.lock:
             self.runners[meta["id"]] = Runner(self, meta)
@@ -207,7 +218,8 @@ class Store:
             out.append({"path": repo, "name": Path(repo).name, "sessions": [
                 {"id": r.meta["id"], "title": r.meta["title"], "status": r.status(),
                  "scheduled": r.meta.get("scheduled", False), "auto": r.meta.get("auto", False),
-                 "lead": r.meta.get("lead", {}), "parent": r.meta.get("parent"), "updated": r.meta["updated"]} for r in rows]})
+                 "lead": r.meta.get("lead", {}), "parent": r.meta.get("parent"), "game": r.meta.get("game", ""),
+                 "brain": r.meta.get("brain", ""), "updated": r.meta["updated"]} for r in rows]})
         return out
 
     def search(self, query):
@@ -244,7 +256,8 @@ class Schedules:
         task = {"id": data.get("id") or secrets.token_hex(4), "title": str(data["title"]).strip()[:60],
                 "prompt": str(data["prompt"]).strip(), "repo": self.store.repo(data.get("repo")),
                 "kind": data["kind"], "enabled": bool(data.get("enabled", True)),
-                "auto": bool(data.get("auto", False)), "last_run": data.get("last_run")}
+                "auto": bool(data.get("auto", False)), "last_run": data.get("last_run"),
+                "game": str(data.get("game", "")).strip()[:40]}
         if not task["title"] or not task["prompt"]:
             raise ValueError("title and prompt are required")
         if task["kind"] == "every":
@@ -271,7 +284,8 @@ class Schedules:
             now = self.clock()
             task.update(last_run=now, next_run=self.next_time(task, now))
             write_json(self.path, tasks)
-        sid = self.store.new_session(task["repo"], task["title"], scheduled=True, auto=task["auto"])
+        sid = self.store.new_session(task["repo"], task["title"], scheduled=True, auto=task["auto"],
+                                     game=task.get("game", ""))
         self.store.get(sid).send(task["prompt"])
         return sid
 

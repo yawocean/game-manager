@@ -41,6 +41,7 @@ class Harness:
         self.cfg = config.load(repo)
         self.ask, self.say = ask, say
         self.auto = False
+        self.game = ""                        # one session, one game
         self.last_reply = ""
         self.jobs = []                        # branches of the job in flight, for Stop
         self.lock = contextlib.nullcontext()  # the app serializes jobs per repo
@@ -55,6 +56,13 @@ class Harness:
 
     def lead(self, message):
         model, effort = self.model("lead")
+        where = brain.root(self.cfg.repo).relative_to(self.cfg.repo).as_posix()
+        if self.game:
+            message = (f"[This session is only for the game '{self.game}'. Its assets go under "
+                       f"assets/{self.game}/. Its second brain is {where}/; do not read other games' brains.]\n"
+                       + message)
+        elif where != "brain":
+            message = f"[Your second brain for this session is {where}/.]\n" + message
 
         def show(_, tool, args):
             self.say(f"  · {tool} {args.get('file_path') or args.get('pattern') or ''}")
@@ -102,6 +110,10 @@ class Harness:
             raise ValueError("job must be a short lowercase-hyphen name")
         if not (self.cfg.repo / "recipes" / f"{plan['recipe']}.json").is_file():
             raise ValueError(f"no recipe named {plan['recipe']!r}")
+        outside = [p for t in plan["tasks"] for p in t.get("owned_paths", [])
+                   if self.game and not p.startswith((f"assets/{self.game}/", "recipes/"))]
+        if outside:
+            raise ValueError(f"outside this session's game (assets/{self.game}/): {', '.join(outside)}")
         return contracts.load_plan({"tasks": [
             {**t, "command": ["{python}", "-m", "gm.worker"], "timeout_s": 1800,
              "resources": {"cpu": 1, "ram_mb": 2048, "vram_mb": 0}} for t in plan["tasks"]]})

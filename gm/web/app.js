@@ -42,7 +42,8 @@ async function request(path, options = {}) {
   if (!r.ok) throw new Error(data.error || r.statusText);
   return data;
 }
-const get = (path, q = {}) => request(path + '?' + new URLSearchParams(q));
+// brain reads follow the open session's brain
+const get = (path, q = {}) => request(path + '?' + new URLSearchParams(S.boot && /graph|page|search/.test(path) ? {brain: current()?.brain || '', ...q} : q));
 const act = (name, body = {}) => request('/api/' + name, {method: 'POST', body: JSON.stringify(body)});
 const safe = fn => async (...a) => { try { return await fn(...a); } catch (e) { toast(e.message, true); } };
 
@@ -102,9 +103,13 @@ function form(title, fields, ok = 'Save') {
 
 // ---- actions -----------------------------------------------------------------------------
 async function refresh() { S.boot = await get('/api/boot', {repo: S.boot ? repo() : ''}); renderSidebar(); updateStatusbar(); }
-async function newSession(path = repo()) { const {id} = await act('new_session', {repo: path}); await refresh(); go('session', id); $('#prompt')?.focus(); }
+async function newSession(path = repo()) {
+  const v = await form('New game session', [{name: 'game', label: 'Which game? Each session is one game, with its own brain.', placeholder: 'e.g. Tundra Run'}], 'Create');
+  if (!v?.game.trim()) return false;
+  const {id} = await act('new_session', {repo: path, game: v.game}); await refresh(); go('session', id); $('#prompt')?.focus(); return true;
+}
 async function send(text) {
-  if (!S.session) await newSession();
+  if (!S.session && !await newSession()) return;
   await act('send', {session: S.session, text});
   poll(true);
 }
@@ -112,7 +117,7 @@ async function addRepo() {
   const v = await form('Add a repository', [{name: 'path', label: 'Folder (run `gm init` there first)', placeholder: '~/my-game'}], 'Add');
   if (v?.path) { S.repo = (await act('add_repo', v)).path; await refresh(); toast('Repository added'); }
 }
-async function setting(change) { if (!S.session) await newSession(); await act('settings', {session: S.session, ...change}); await refresh(); }
+async function setting(change) { if (!S.session && !await newSession()) return; await act('settings', {session: S.session, ...change}); await refresh(); }
 async function sideChat(s, agent) { const {id} = await act('side_chat', {session: s.id, agent}); await refresh(); go('session', id); }
 function sessionMenu(anchor, s) {
   menu(anchor, [
@@ -222,7 +227,7 @@ function updateStatusbar() {
   const modelId = s?.lead?.id || lead.id, effort = s?.lead?.effort || lead.effort;
   const known = [...new Map(Object.values(S.boot.models).filter(m => m.id).map(m => [m.id, m.label])).entries()];
   const label = known.find(k => k[0] === modelId)?.[1] || lead.label;
-  const sig = JSON.stringify([repo(), modelId, effort, s?.auto, S.boot.repos.length]);
+  const sig = JSON.stringify([repo(), s?.brain, modelId, effort, s?.auto, S.boot.repos.length]);
   if (bar.dataset.sig === sig) return;
   bar.dataset.sig = sig;
   bar.replaceChildren(
@@ -237,6 +242,15 @@ function updateStatusbar() {
         {label: 'Uncommitted changes', icon: 'diff', run: () => openDiff('')},
         ...b.branches.filter(x => x !== b.target).reverse().slice(0, 30).map(x => ({label: x, icon: 'branch', run: () => openDiff(x)}))]);
     })),
+    btn([icon('brain'), s?.brain || 'main'], safe(async e => {
+      const anchor = e.currentTarget, {brains} = await get('/api/brains', {repo: repo()});
+      const pick = b => async () => { await setting({brain: b}); if (S.pane === 'brain') showPane('brain'); };
+      menu(anchor, ['Brain for this session\nStored in this project only', ...brains.map(b => ({label: b || 'main', icon: 'brain', tick: b === (s?.brain || ''), run: pick(b)})), '-',
+        {label: 'New brain…', icon: 'plus', disabled: !S.session, run: async () => {
+          const v = await form('New brain', [{name: 'name', label: 'Name'}], 'Create');
+          if (v?.name.trim()) { await act('brain_new', {session: S.session, name: v.name}); await refresh(); if (S.pane === 'brain') showPane('brain'); }
+        }}]);
+    }), {title: 'Second brain'}),
     h('span', {class: 'spacer'}),
     btn([h('span', {}, 'Auto-run'), h('span', {class: 'badge' + (s?.auto ? ' hot' : '')}, s?.auto ? 'on' : 'off')],
       safe(() => setting({auto: !s?.auto})), {title: 'Run plans without asking. Merging always asks.'}),
@@ -299,6 +313,7 @@ function scheduledView(body) {
     const v = await form(t.id ? 'Edit task' : 'New scheduled task', [
       {name: 'title', label: 'Name', value: t.title}, {name: 'prompt', label: 'What should Yak do?', area: true, value: t.prompt},
       {name: 'repo', label: 'Repository', options: S.boot.repos.map(r => [r.path, r.name]), value: t.repo || repo()},
+      {name: 'game', label: 'Game', options: [['', 'No game (whole project)'], ...[...new Set(sessions().map(s => s.game).filter(Boolean))].map(g => [g, g])], value: t.game || ''},
       {name: 'kind', label: 'Schedule', options: [['daily', 'Every day at a time'], ['every', 'Every N minutes']], value: t.kind},
       {name: 'at', label: 'Time (daily)', type: 'time', value: t.at || '08:47'}, {name: 'minutes', label: 'Minutes (interval)', type: 'number', value: t.minutes || 60},
       {name: 'auto', label: 'Plans', options: [['no', 'Wait for my OK'], ['yes', 'Run without asking (merge still asks)']], value: t.auto ? 'yes' : 'no'}]);

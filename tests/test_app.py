@@ -103,3 +103,32 @@ def test_side_chat_reaches_lead_as_a_note_only(app, monkeypatch):
         app.act("side_chat", {"session": main, "agent": "main"})
     app.act("delete", {"session": main})
     assert not app.store.runners
+
+
+def test_one_session_per_game_with_its_own_brain(app, tmp_path):
+    from gm import brain
+    a = app.store.get(app.act("new_session", {"game": "Tundra Run"})["id"]).meta
+    b = app.store.get(app.act("new_session", {"game": "Reef"})["id"]).meta
+    assert (a["brain"], b["brain"]) == ("tundra-run", "reef")
+    with pytest.raises(ValueError, match="different game"):
+        app.act("new_session", {"game": "tundra run"})
+    with brain.use("reef"):
+        brain.write_page(app.store.repo(), "concepts", "coral", "Coral", "Reef only.")
+    seen = lambda name: {n["id"] for n in app.get("/api/graph", {"brain": name})["nodes"]}
+    assert "coral" in seen("reef") and "coral" not in seen("tundra-run") and "coral" not in seen("")
+    app.act("brain_new", {"session": a["id"], "name": "Art bible"})
+    assert {"", "art-bible", "reef", "tundra-run"} == set(app.get("/api/brains", {})["brains"])
+    other = tmp_path / "other"
+    setup.init(other)
+    app.act("add_repo", {"path": str(other)})
+    assert app.get("/api/brains", {"repo": str(other.resolve())})["brains"] == [""]
+    with pytest.raises(ValueError):
+        app.act("settings", {"session": a["id"], "brain": "../../x"})
+
+
+def test_plan_cannot_write_into_another_game(app):
+    from gm.harness import Harness
+    h = Harness(app.store.repo())
+    h.game = "reef"
+    with pytest.raises(ValueError, match="outside this session's game"):
+        h.tasks({"job": "j", "recipe": "export_prop", "tasks": [{"owned_paths": ["assets/tundra-run/a.glb"]}]})

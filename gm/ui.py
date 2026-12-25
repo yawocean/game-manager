@@ -38,6 +38,10 @@ class App:
 
     # ---- reads --------------------------------------------------------------------------
     def get(self, path, q):
+        with brain.use(q.get("brain", "")):
+            return self._get(path, q)
+
+    def _get(self, path, q):
         repo = lambda: self.store.repo(q.get("repo"))
         cfg = lambda: config.load(repo())
         if path == "/api/boot":
@@ -97,6 +101,8 @@ class App:
             png = d / "preview.png"
             return {"summary": (d / "summary.md").read_text(),
                     "preview": base64.b64encode(png.read_bytes()).decode() if png.is_file() else ""}
+        if path == "/api/brains":
+            return {"brains": brain.names(repo())}
         if path == "/api/agents":
             return {"agents": sorted(side.worktrees(repo()))}
         if path == "/api/skills":
@@ -117,7 +123,7 @@ class App:
     def act(self, name, a):
         store = self.store
         if name == "new_session":
-            return {"id": store.new_session(a.get("repo"))}
+            return {"id": store.new_session(a.get("repo"), **({"game": a["game"]} if a.get("game") else {}))}
         if name == "send":
             text = str(a["text"]).strip()
             if text:
@@ -129,13 +135,24 @@ class App:
                 raise ValueError("no worker checkout for that branch")
             title = "Talk: " + (agent.removeprefix("gm/") if agent else parent["title"])
             return {"id": store.new_session(parent["repo"], title[:60], parent=parent.get("parent") or parent["id"],
-                                            agent=agent)}
+                                            agent=agent, game=parent.get("game", ""), brain=parent.get("brain", ""))}
+        elif name == "brain_new":
+            meta = store.get(a["session"]).meta
+            if not str(a.get("name", "")).strip():
+                raise ValueError("name the brain")
+            meta["brain"] = brain.create(meta["repo"], a["name"])
+            store.save(meta)
+            return {"brain": meta["brain"]}
         elif name == "stop":
             store.get(a["session"]).stop()
         elif name in ("rename", "settings"):
             meta = store.get(a["session"]).meta
             if name == "rename" and str(a["title"]).strip():
                 meta["title"] = str(a["title"]).strip()[:60]
+            if "brain" in a:
+                if a["brain"] not in brain.names(meta["repo"]):
+                    raise ValueError("no such brain in this project")
+                meta["brain"] = a["brain"]
             if "auto" in a:
                 meta["auto"] = bool(a["auto"])
             if a.get("effort") in ("low", "medium", "high", "xhigh", "max"):
