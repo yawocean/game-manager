@@ -298,8 +298,8 @@ def test_hidden_sidebar_leaves_the_tab_order_and_scroll_is_kept(app, page):
     page.evaluate("document.querySelector('.list').scrollTop = 300; renderSidebar(true)")
     assert page.evaluate("document.querySelector('.list').scrollTop") == 300
     page.keyboard.press("Control+b")
-    page.wait_for_timeout(450)
-    assert page.evaluate("getComputedStyle(document.querySelector('#sidebar')).visibility") == "hidden"
+    # waits for the slide-out to finish; a fixed sleep failed on a busy machine
+    page.locator("#sidebar").wait_for(state="hidden")
 
 
 def test_side_chat_opens_from_the_session_menu(page):

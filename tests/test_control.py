@@ -1,0 +1,105 @@
+import json, time
+
+import pytest
+
+from gm import control, speech, voice
+
+
+class Desktop:
+    def __init__(self):
+        self.done, self.corner = [], False
+
+    def click(self, x, y, button, double):
+        self.done.append(("click", x, y))
+
+    def type(self, text):
+        self.done.append(("type", text))
+
+    def key(self, combo):
+        self.done.append(("key", combo))
+
+    def scroll(self, dy):
+        self.done.append(("scroll", dy))
+
+    def at_corner(self):
+        return self.corner
+
+    def screenshot(self):
+        return "aaaa", 2.0
+
+
+def reply(**k):
+    return lambda content, on_text: json.dumps(k)
+
+
+def test_instant_requests_skip_the_model():
+    assert control.instant("Type Hello There.") == [{"type": "type", "text": "Hello There."}]
+    assert control.instant("press control s.") == [{"type": "key", "keys": "control s"}]
+    assert control.codes("control s") == control.codes("ctrl+s")
+    assert control.instant("press on with the plan") is None
+    assert control.instant("what time is it") is None
+
+
+def test_actions_are_scaled_to_the_screen_and_looked_at_once():
+    d, drawn = Desktop(), []
+    c = control.Controller(d, reply(say="ok", actions=[{"type": "click", "x": 10, "y": 20},
+                                    {"type": "draw", "shape": "circle", "x": 5, "y": 5}], done=True),
+                           lambda **k: drawn.append(k["draw"]))
+    assert c.run("click it") == "ok"
+    assert d.done == [("click", 20.0, 40.0)] and drawn[0]["x"] == 10.0
+
+
+@pytest.mark.parametrize("bad", [{"type": "run", "cmd": "x"}, {"type": "key", "keys": "banana"},
+                                 {"type": "draw", "shape": "blob"}])
+def test_one_bad_action_runs_nothing(bad):
+    d = Desktop()
+    c = control.Controller(d, reply(actions=[{"type": "type", "text": "a"}, bad]))
+    with pytest.raises(ValueError):
+        c.run("go")
+    assert d.done == []
+
+
+def test_stop_key_and_corner_end_it():
+    d = Desktop()
+    c = control.Controller(d, None)
+    c.ask = lambda content, on_text: c.stopped.set() or json.dumps({"actions": [{"type": "type", "text": "a"}]})
+    assert c.run("go") == "Stopped." and d.done == []
+    d.corner = True
+    c.ask = reply(actions=[{"type": "type", "text": "a"}])
+    assert c.run("go") == "Stopped." and d.done == []
+
+
+def test_assistant_routes_screen_requests(tmp_path, monkeypatch):
+    monkeypatch.setenv("GM_HOME", str(tmp_path))
+    from gm import setup, ui
+    setup.init(tmp_path / "game")
+    d, said = Desktop(), []
+    controller = control.Controller(d, reply(say="Opened.", actions=[{"type": "key", "keys": "win"}]))
+    helper = voice.Assistant(ui.App(tmp_path / "game"), said.append, ask=lambda t, f: "SCREEN:",
+                             controller=controller)
+    helper.hear("press enter")
+    helper.hear("open the browser")
+    helper.hear("make that bigger")  # the model asks for the screen
+    assert d.done == [("key", "enter"), ("key", "win"), ("key", "win")] and said == ["Opened.", "Opened."]
+
+
+def test_voice_choice_and_hush(tmp_path, monkeypatch):
+    monkeypatch.setenv("GM_HOME", str(tmp_path))
+    with pytest.raises(ValueError):
+        speech.use("en_US-nobody")
+    speech.use("en_GB-alan-medium", download=lambda name: None)
+    assert speech.chosen() == "en_GB-alan-medium"
+    written = []
+
+    class Voice:
+        def synthesize(self, text):
+            yield type("C", (), {"sample_rate": 22050, "audio_int16_bytes": text.encode()})()
+    out = lambda rate: type("S", (), {"start": lambda self: None, "write": lambda self, b: written.append(b)})()
+    s = speech.PiperSpeaker("x", voice=Voice(), output=out)
+    s.say("one")
+    time.sleep(0.2)
+    s.hush()
+    s.lines.put((s.turn - 1, "old"))
+    s.say("two")
+    time.sleep(0.2)
+    assert written == [b"one", b"two"]

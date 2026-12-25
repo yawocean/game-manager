@@ -53,6 +53,8 @@ def main(argv=None):
     cmd("app", "Yak in its own window",
         a("--voice", action="store_true", help="talk button, hold-to-talk and overlay (Windows)"))
     cmd("shortcut", "put a Yak icon on the Windows desktop")
+    cmd("voice", "list Yak's voices, or pick one: voice en_GB-alan-medium",
+        a("name", nargs="?"))
     cmd("keys", "show or change the voice keys, e.g. keys talk=ctrl+shift+v",
         a("set", nargs="*", metavar="action=keys"))
     cmd("brain", "second brain", a("action", choices=["lint", "index", "graph"]))
@@ -82,6 +84,12 @@ def main(argv=None):
         if args.cmd == "app":
             return desktop.serve(args.repo, args.voice)
         print(desktop.shortcut(args.repo))
+        return 0
+    if args.cmd == "voice":
+        from . import speech
+        if args.name:
+            speech.use(args.name)
+        show({n: d + (" (in use)" if n == speech.chosen() else "") for n, d in speech.VOICES.items()})
         return 0
     if args.cmd == "keys":
         from . import voice

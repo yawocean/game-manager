@@ -5,7 +5,7 @@ everything else goes to one Claude process kept warm, spoken sentence by sentenc
 Audio is never sent anywhere. Voice never approves a plan or a merge."""
 import json, os, queue, re, subprocess, threading, time
 
-from . import appstate, claude, config, osproc
+from . import appstate, claude, config, control, osproc, speech
 from .util import read_json, write_json
 
 DEFAULT_KEYS = {"talk": "ctrl+alt+space", "stop": "ctrl+alt+esc"}
@@ -15,8 +15,9 @@ VK = {"ctrl": 0x11, "alt": 0x12, "shift": 0x10, "win": 0x5B, "space": 0x20, "esc
       **{f"f{i}": 0x6F + i for i in range(1, 25)},
       **{c: ord(c.upper()) for c in "abcdefghijklmnopqrstuvwxyz0123456789"}}
 
-SYSTEM = """You are Yak's voice. Your reply is read aloud, so answer in one or two short sentences,
-no lists or markdown. You cannot control the computer or read files. If the owner asks for work to
+SYSTEM = """You are Yak's voice: calm, sharp and well read. Your reply is read aloud, so answer in one
+or two short sentences, no lists or markdown. You cannot read files. If the request needs you to see
+or operate the owner's screen, reply with exactly SCREEN: and nothing else. If they ask for work to
 be done in their project, reply with exactly TASK: followed by their request, and nothing else."""
 
 
@@ -78,8 +79,8 @@ def command(app, text):
 
 
 class Assistant:
-    def __init__(self, app, say, show=lambda **_: None, ask=None):
-        self.app, self.say, self.show = app, say, show
+    def __init__(self, app, say, show=lambda **_: None, ask=None, controller=None):
+        self.app, self.say, self.show, self.controller = app, say, show, controller
         self.ask = ask or Warm(app).ask
 
     def current(self):
@@ -95,6 +96,14 @@ class Assistant:
         done = command(self.app, text)
         if done:
             return self.speak(done)
+        if self.controller:
+            actions = control.instant(text)
+            if actions:  # typing, keys, scrolling: done the moment the words are known
+                self.controller.stopped.clear()
+                self.controller.perform(actions)
+                return
+            if control.NEEDS_SCREEN.match(text.strip()):
+                return self.speak(self.controller.run(text))
         # "ask reef: why is the crate black" talks to one agent; nothing lands in the main chat
         m = re.match(r"(?:ask|tell)\s+(.{2,40}?)[,:]\s+(.+)", text.strip(), re.I)
         if m and (target := find(self.app, m[1])):
@@ -106,13 +115,17 @@ class Assistant:
         def on_text(piece):
             nonlocal buffer, spoken
             buffer += piece
-            if "TASK:".startswith(buffer[:5]):
+            if "TASK:".startswith(buffer[:5]) or "SCREEN:".startswith(buffer[:7]):
                 return
             *done, buffer = re.split(r"(?<=[.!?])\s+", buffer)
             for sentence in done:
                 spoken = True
                 self.speak(sentence)
         reply = self.ask(text, on_text)
+        if reply.startswith("SCREEN:"):
+            if not self.controller:
+                return self.speak("I cannot see the screen here.")
+            return self.speak(self.controller.run(text))
         if reply.startswith("TASK:"):
             target = self.current()
             if not target:
@@ -135,25 +148,26 @@ class Assistant:
 class Warm:
     """One `claude -p` process fed over stdin, so a question pays no start-up time."""
 
-    def __init__(self, app):
+    def __init__(self, app, role="utility", system=SYSTEM):
         self.app, self.proc, self.turns = app, None, 0
+        self.role, self.system = role, system
 
     def start(self):
         cfg = config.load(self.app.store.repo())
-        model = cfg["models"]["utility"].get("id")
+        model = cfg["models"][self.role].get("id")
         if not model:
-            raise RuntimeError("voice needs the utility model: run `yak setup`")
+            raise RuntimeError(f"voice needs the {self.role} model: run `yak setup`")
         env = {k: v for k, v in os.environ.items() if k not in claude.API_KEY_VARS}
         self.proc = subprocess.Popen(
             [claude.binary(), "-p", "--input-format", "stream-json", "--output-format", "stream-json",
              "--verbose", "--include-partial-messages", "--model", model, "--effort", "low", "--tools", "",
-             "--setting-sources", "", "--strict-mcp-config", "--system-prompt", SYSTEM],
+             "--setting-sources", "", "--strict-mcp-config", "--system-prompt", self.system],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
             text=True, encoding="utf-8", env=env)
         self.turns = 0
 
     def ask(self, text, on_text):
-        if not self.proc or self.proc.poll() is not None or self.turns >= 20:  # keep context small
+        if not self.proc or self.proc.poll() is not None or self.turns >= (6 if self.role != "utility" else 20):  # keep context small
             self.close()
             self.start()
         self.turns += 1
@@ -178,9 +192,9 @@ class Warm:
 
 # -- Windows: keys, microphone, speech -------------------------------------------------------
 class Speaker:
-    """The voices built into Windows, in one PowerShell kept open. Offline."""
+    """The male voice built into Windows, in one PowerShell kept open. Offline."""
     SCRIPT = ("Add-Type -AssemblyName System.Speech; $s=New-Object System.Speech.Synthesis.SpeechSynthesizer; "
-              "$s.Rate=2; while($l=[Console]::In.ReadLine()){ if($l -eq '<hush>'){$s.SpeakAsyncCancelAll()} "
+              "$s.SelectVoiceByHints([System.Speech.Synthesis.VoiceGender]::Male); $s.Rate=2; while($l=[Console]::In.ReadLine()){ if($l -eq '<hush>'){$s.SpeakAsyncCancelAll()} "
               "else {$s.SpeakAsync($l) > $null} }")
 
     def __init__(self):
@@ -267,6 +281,8 @@ def listen(assistant, mic, speaker, stopping, down=pressed, bound=keys, wait=0.0
                 heard.put(text)
         stop = down(binding["stop"])
         if stop and not stopped:
+            if getattr(assistant, "controller", None):
+                assistant.controller.stopped.set()  # screen actions end at once
             speaker.hush()
             assistant.hear("stop all")
         stopped = stop
@@ -278,9 +294,17 @@ def start(app):
     if not osproc.WINDOWS:
         raise RuntimeError("voice and the overlay are Windows-only for now")
     from .overlay import Overlay
-    speaker, mic, clicked = Speaker(), Microphone(), threading.Event()
+    import ctypes
+    ctypes.windll.user32.SetProcessDPIAware()  # screenshot pixels and click pixels must agree
+    voice_name = speech.chosen()
+    speaker = speech.PiperSpeaker(voice_name) if speech.installed(voice_name) else Speaker()
+    mic, clicked = Microphone(), threading.Event()
     overlay = Overlay(app, speaker.say, clicked)
-    assistant = Assistant(app, speaker.say, overlay.post)
+    chat, eyes = Warm(app), Warm(app, "lead", control.SYSTEM)
+    controller = control.Controller(control.Desktop(), eyes.ask, overlay.post)
+    for warm in (chat, eyes):  # start both now, so the first request does not wait for them
+        threading.Thread(target=lambda w=warm: w.start(), daemon=True).start()
+    assistant = Assistant(app, speaker.say, overlay.post, ask=chat.ask, controller=controller)
     threading.Thread(target=listen, args=(assistant, mic, speaker, threading.Event()),
                      kwargs={"down": with_button(clicked)}, daemon=True).start()
     return overlay

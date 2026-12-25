@@ -3,7 +3,7 @@ busy agent. The cursors show activity; agents do not move the real mouse. The pe
 own only while you are in another window."""
 import math, queue, time
 
-from . import config, pet, scheduler
+from . import config, ink, pet, scheduler
 
 CLEAR = "#010203"  # this colour is see-through
 CELL = 7  # pixels between the yak's dots
@@ -134,6 +134,9 @@ class Overlay:
     def draw(self):
         while not self.events.empty():
             change = self.events.get()
+            if "draw" in change:
+                ink.draw(self.canvas, change.pop("draw"), self.root)
+                continue
             if change.get("listening"):
                 change.update(heard="", reply="")
             if change.get("reply"):

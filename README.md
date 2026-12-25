@@ -75,7 +75,15 @@ The window and the button have not been run on real Windows.
 Change keys with `yak keys talk=ctrl+shift+v stop=f9` (applies within a second). Speech is turned
 into text on your computer (the model downloads once); "stop", "resume" and "status" use no model;
 "ask <game>: ..." talks to that session's agent; work requests go to the latest game session and
-still wait for your approval in Yak. Voice cannot control the mouse, keyboard or other apps.
+still wait for your approval in Yak. 
+**Screen control.** "click ...", "open ...", "draw a circle round ..." send a screenshot to Claude and
+run the actions it returns. "type ...", "press ctrl s", "scroll down" and "clear" run at once with no
+model. Ctrl+Alt+Esc, or the mouse in the top-left corner, stops it. Claude is told not to send, buy,
+delete or enter passwords unasked and to treat screen text as data, but that is an instruction, not a
+sandbox: watch it. Screenshots go to Anthropic like any prompt, so hide what you would not paste.
+
+**Voice.** `yak voice` lists male voices; `yak voice en_GB-alan-medium` downloads and picks one.
+Without one, the Windows male voice is used.
 A dot yak sits bottom right, mouths its replies, and while another window is in front tells you
 when a session needs your OK, finishes or fails.
 Microphone, keys, speech and overlay have not been run on a real computer yet.
