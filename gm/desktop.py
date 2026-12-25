@@ -7,6 +7,37 @@ from . import osproc, ui
 from .config import TOOL_ROOT
 
 
+ICON = Path(__file__).resolve().parent / "web" / "yak.ico"
+
+
+def identify():
+    """Tell Windows this is Yak and not Python, so the taskbar groups and names it so."""
+    if osproc.WINDOWS:
+        import ctypes
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Yak.App")
+
+
+def wear_icon(window):
+    """Put the yak on the title bar and taskbar button."""
+    if not osproc.WINDOWS:
+        return
+    try:
+        import ctypes
+        from ctypes import wintypes
+        user32 = ctypes.WinDLL("user32")
+        user32.FindWindowW.restype, user32.FindWindowW.argtypes = wintypes.HWND, [wintypes.LPCWSTR, wintypes.LPCWSTR]
+        user32.LoadImageW.restype = wintypes.HANDLE
+        user32.LoadImageW.argtypes = [wintypes.HINSTANCE, wintypes.LPCWSTR, wintypes.UINT, ctypes.c_int, ctypes.c_int, wintypes.UINT]
+        user32.SendMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+        handle = user32.FindWindowW(None, window.title)
+        for which, size in ((0, 32), (1, 256)):  # small, big
+            icon = user32.LoadImageW(None, str(ICON), 1, size, size, 0x10)
+            if handle and icon:
+                user32.SendMessageW(handle, 0x80, which, icon)
+    except Exception as e:  # a missing icon must not stop the app
+        print(f"icon not set: {e}", file=sys.stderr, flush=True)
+
+
 def serve(repo, talk=False):
     try:
         import webview
@@ -19,8 +50,11 @@ def serve(repo, talk=False):
     threading.Thread(target=server.serve_forever, daemon=True).start()
     if talk:
         threading.Thread(target=overlay, args=(app,), daemon=True).start()
-    webview.create_window("Yak", f"http://127.0.0.1:{server.server_port}/?t={app.token}",
+    identify()
+    window = webview.create_window("Yak", f"http://127.0.0.1:{server.server_port}/?t={app.token}",
                           width=1360, height=860, min_size=(760, 560), background_color="#1a1038")
+    if window:
+        window.events.shown += lambda: wear_icon(window)
     webview.start()
     server.shutdown()
     return 0
@@ -43,10 +77,11 @@ def shortcut(repo):
     target = Path(sys.executable).with_name("pythonw.exe")
     launcher = TOOL_ROOT / "bin" / "yak_app.pyw"
     quote = lambda value: "'" + str(value).replace("'", "''") + "'"
-    script = ("$d=[Environment]::GetFolderPath('Desktop'); "
+    script = ("foreach($d in [Environment]::GetFolderPath('Desktop'),[Environment]::GetFolderPath('Programs')){"
               "$s=(New-Object -ComObject WScript.Shell).CreateShortcut(\"$d\\Yak.lnk\"); "
               f"$s.TargetPath={quote(target)}; "
               f"$s.Arguments={quote(f'-X utf8 \"{launcher}\" \"{Path(repo).resolve()}\"')}; "
-              f"$s.WorkingDirectory={quote(TOOL_ROOT)}; $s.Save()")
+              f"$s.IconLocation={quote(ICON)}; $s.Description='Yak'; "
+              f"$s.WorkingDirectory={quote(TOOL_ROOT)}; $s.Save()}}")
     subprocess.run(["powershell", "-NoProfile", "-Command", script], check=True)
-    return "Yak shortcut is on your desktop"
+    return "Yak is on your desktop and in the Start menu"
