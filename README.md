@@ -61,6 +61,14 @@ Needs Python 3.11+, Git, and the native Claude Code (`claude.exe`; the npm `clau
 `pip install -r requirements.txt`, put `bin` on PATH, then `yak setup` and `yak ui` in your game
 repo. Untested on real Windows: the process-tree code is tested on Linux through the same library.
 
+## The app window
+
+`yak app --voice` opens Yak in its own window (no browser). `yak shortcut`, run in your game repo,
+puts a Yak icon on the desktop; if it does nothing, look in `~/.config/gm/yak.log`. With voice on, a
+round talk button sits above the taskbar: click, speak, click again. The font is SF Mono where it is
+installed; Apple does not license it for Windows, so Cascadia or Consolas is used there.
+The window and the button have not been run on real Windows.
+
 ## Voice and overlay (Windows)
 
 `pip install -r requirements-voice.txt`, then `yak ui --voice`. Hold Ctrl+Alt+Space, speak, let go.

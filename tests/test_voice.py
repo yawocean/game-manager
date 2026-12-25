@@ -153,7 +153,7 @@ def test_overlay_reuses_the_yaks_dots():
     o.canvas, o.talk_until, o.read_at = Canvas(), 0, 1e12
     o.pose, o.shown, o.said = None, [], None
     o.state = {"listening": False, "heard": "", "reply": "", "until": 0}
-    o.root = type("Root", (), {"after": lambda *a: None})()
+    o.root = type("Root", (), {"after": lambda *a: None, "winfo_pointerxy": lambda self: (0, 0)})()
     o.draw()
     dots = len(pet.dots(0))
     assert o.canvas.tags.count(None) == dots and not o.canvas.tags.count("bubble")
@@ -162,3 +162,21 @@ def test_overlay_reuses_the_yaks_dots():
     assert o.canvas.tags.count(None) == dots and o.canvas.tags.count("bubble") == 4
     o.draw()
     assert o.canvas.tags.count("bubble") == 4 and o.canvas.tags.count("agent") == 3
+
+
+def test_talk_button_counts_as_holding_the_key():
+    clicked = threading.Event()
+    down = voice.with_button(clicked, down=lambda combo: False, bound=lambda: {"talk": "t", "stop": "s"})
+    assert not down("t")
+    clicked.set()
+    assert down("t") and not down("s")
+
+
+def test_app_window_opens_the_local_page(app, tmp_path, monkeypatch):
+    import sys, types
+    from gm import desktop
+    opened = []
+    monkeypatch.setitem(sys.modules, "webview", types.SimpleNamespace(
+        create_window=lambda title, url, **k: opened.append((title, url)), start=lambda: None))
+    assert desktop.serve(tmp_path / "game") == 0
+    assert opened[0][0] == "Yak" and opened[0][1].startswith("http://127.0.0.1:")

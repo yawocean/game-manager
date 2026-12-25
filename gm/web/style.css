@@ -3,7 +3,7 @@
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 [hidden]{display:none!important}
 html,body{margin:0;height:100%;overflow:hidden}
-body{font:13.5px/1.45 -apple-system,BlinkMacSystemFont,"SF Pro Text",Inter,"Segoe UI",system-ui,sans-serif;color:var(--text);background:#101115;-webkit-font-smoothing:antialiased}
+body{font:13px/1.45 "SF Mono",SFMono-Regular,ui-monospace,"Cascadia Code","Cascadia Mono",Consolas,monospace;color:var(--text);background:#101115;-webkit-font-smoothing:antialiased}
 svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex:none}
 
 /* sunset behind the glass: eight soft, lopsided fields of colour. Each one slides sideways, rises, swells and

@@ -229,6 +229,13 @@ def pressed(combo):
     return all(ctypes.windll.user32.GetAsyncKeyState(code) & 0x8000 for code in parse(combo))
 
 
+def with_button(clicked, down=None, bound=keys):
+    """The talk button counts as holding the talk key: click to start, click again to send."""
+    def check(combo):
+        return (down or pressed)(combo) or (clicked.is_set() and combo == bound()["talk"])
+    return check
+
+
 def listen(assistant, mic, speaker, stopping, down=pressed, bound=keys, wait=0.01):
     """The push-to-talk loop. Bindings are re-read each second, so changes apply at once."""
     heard = queue.Queue()
@@ -271,8 +278,9 @@ def start(app):
     if not osproc.WINDOWS:
         raise RuntimeError("voice and the overlay are Windows-only for now")
     from .overlay import Overlay
-    speaker, mic = Speaker(), Microphone()
-    overlay = Overlay(app, speaker.say)
+    speaker, mic, clicked = Speaker(), Microphone(), threading.Event()
+    overlay = Overlay(app, speaker.say, clicked)
     assistant = Assistant(app, speaker.say, overlay.post)
-    threading.Thread(target=listen, args=(assistant, mic, speaker, threading.Event()), daemon=True).start()
+    threading.Thread(target=listen, args=(assistant, mic, speaker, threading.Event()),
+                     kwargs={"down": with_button(clicked)}, daemon=True).start()
     return overlay
