@@ -1,0 +1,146 @@
+import argparse, json, os, sys, time
+
+from . import checks, config, contracts, engine, evidence, merge, models, pool, review, scheduler, worktrees
+from .util import read_json
+
+
+def show(obj):
+    print(json.dumps(obj, indent=2, default=str))
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="gm", description="proof-driven agent workspace for Blender")
+    ap.add_argument("--repo", default=".")
+    ap.add_argument("--config", default=os.environ.get("GM_CONFIG"))
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    def cmd(name, help, *args):
+        p = sub.add_parser(name, help=help)
+        for flags, kw in args:
+            p.add_argument(*flags, **kw)
+
+    a = lambda *f, **k: (f, k)
+    cmd("plan", "validate a task graph", a("file"))
+    cmd("dispatch", "run a plan in parallel worktrees, then integrate and prove",
+        a("file"), a("--job", required=True), a("--recipe", required=True), a("--target", default="main"))
+    cmd("run", "run a recipe (cached)", a("recipe"), a("--commit", default="HEAD"))
+    cmd("dry-run", "show steps and cache key", a("recipe"), a("--commit", default="HEAD"))
+    cmd("verify", "review a proof packet against a commit", a("packet"), a("commit"))
+    cmd("evidence", "produce a proof packet", a("recipe"), a("--base", default="main"), a("--commit", default="HEAD"))
+    cmd("accept", "owner: accept a recipe result for replay", a("recipe"), a("--commit", default="HEAD"))
+    cmd("replay", "rerun an accepted recipe with model calls disabled", a("recipe"), a("--commit", default="HEAD"))
+    cmd("models", "resolve requested model labels against the provider")
+    cmd("agents", "write .claude/agents for models that resolve")
+    cmd("status", "scheduler state")
+    cmd("watchdog", "reconcile leases", a("--once", action="store_true"))
+    cmd("pause", "Pause All")
+    cmd("resume", "resume")
+    cmd("stop", "stop one branch", a("branch"))
+    cmd("takeover", "hold a branch for the owner", a("branch"), a("--release", action="store_true"))
+    cmd("digest", "shipped / prevented / rules / exceptions")
+    cmd("demo", "run the acceptance demo in a fresh sandbox", a("dir"))
+    args = ap.parse_args(argv)
+
+    if args.cmd == "demo":
+        from . import demo
+        return demo.main(args.dir, args.config)
+    cfg = config.load(args.repo, args.config)
+
+    if args.cmd == "plan":
+        show([t.__dict__ for t in contracts.load_plan(read_json(args.file))])
+    elif args.cmd == "dispatch":
+        tasks = contracts.load_plan(read_json(args.file))
+        base = worktrees.pin_base(cfg.repo, args.target)
+        res = pool.dispatch(cfg, scheduler.from_config(cfg), args.job, tasks, base)
+        if not all(r["ok"] for r in res.values()):
+            show(res)
+            return 1
+        cand = merge.integrate(cfg, args.job, [res[t.id]["branch"] for t in tasks], args.target)
+        packet = evidence.produce(cfg, args.job, args.recipe, base, cand["candidate"])
+        scope = [p for t in tasks for p in t.owned_paths]
+        show({"packet": str(packet / "summary.md"), **merge.admit(cfg, cand, packet, scope)})
+    elif args.cmd in ("run", "dry-run"):
+        r = engine.cached_run(cfg, args.recipe, args.commit, dry_run=args.cmd == "dry-run")
+        r.pop("normalized", None)
+        show(r)
+        return 0 if r.get("verdict", "PASS") == "PASS" else 1
+    elif args.cmd == "verify":
+        r = review.review(cfg, args.packet, worktrees.pin_base(cfg.repo, args.commit))
+        show(r)
+        return 0 if r["verdict"] == "PASS" else 1
+    elif args.cmd == "evidence":
+        out = evidence.produce(cfg, "manual", args.recipe,
+                               worktrees.pin_base(cfg.repo, args.base), args.commit)
+        print(evidence.summary(read_json(out / "packet.json")))
+        print(out)
+    elif args.cmd == "accept":
+        r = engine.cached_run(cfg, args.recipe, args.commit)
+        if r["verdict"] != checks.PASS:
+            print(f"not accepted: {r['verdict']}")
+            return 1
+        engine.accept(cfg, args.recipe, r)
+        print("accepted")
+    elif args.cmd == "replay":
+        os.environ["GM_MODEL_CALLS"] = "disabled"
+        r = engine.replay(cfg, args.recipe, args.commit)
+        show(r)
+        return 0 if r["same"] else 1
+    elif args.cmd in ("models", "agents"):
+        catalog, why = models.fetch_catalog()
+        res = models.resolve(cfg["models"], catalog, why)
+        show(res)
+        if args.cmd == "agents":
+            write_agents(cfg, res)
+    elif args.cmd == "status":
+        s = scheduler.from_config(cfg)
+        snap = s.snapshot()
+        show({"capacity": s.capacity, "free": s.free(snap), "paused": snap["paused"],
+              "jobs": snap["jobs"]})
+    elif args.cmd == "watchdog":
+        s = scheduler.from_config(cfg)
+        while True:
+            for kind, job in s.tick():
+                print(kind, job)
+                if kind == "stalled":
+                    merge.raise_exception(cfg, "stalled", job, "no progress; owner decides")
+            if args.once:
+                break
+            time.sleep(cfg["scheduler"]["watchdog_interval_s"])
+    elif args.cmd in ("pause", "resume"):
+        scheduler.from_config(cfg).pause_all(args.cmd == "pause")
+    elif args.cmd == "stop":
+        show(scheduler.from_config(cfg).stop(args.branch))
+    elif args.cmd == "takeover":
+        scheduler.from_config(cfg).takeover(args.branch, args.release)
+    elif args.cmd == "digest":
+        show(merge.digest_report(cfg))
+    return 0
+
+
+ROLE_PROMPTS = {
+    "workflow": "Turn recurring failures into the narrowest lasting fix (see CLAUDE.md). Work in your "
+                "own improvement worktree. Never edit rules or checks judging your current task.",
+    "builder": "Build models, rigs and animation only inside your assigned tree and owned paths. "
+               "Produce artifacts and evidence. Never approve your own work.",
+    "utility": "Research, read docs, capture authorized screenshots, run recipes, draft small modules. "
+               "Use `python -m gm run` instead of manual steps when a recipe exists.",
+    "reviewer": "Judge acceptance criteria from the proof packet only (not the diff). Answer PASS, "
+                "FAIL or INCONCLUSIVE per criterion with an artifact reference.",
+}
+
+
+def write_agents(cfg, resolved):
+    out = cfg.repo / ".claude" / "agents"
+    for role, prompt in ROLE_PROMPTS.items():
+        m = resolved[role]
+        path = out / f"gm-{role}.md"
+        if not m["available"]:
+            path.unlink(missing_ok=True)
+            print(f"{role}: {m['label']} unavailable, agent not written", file=sys.stderr)
+            continue
+        out.mkdir(parents=True, exist_ok=True)
+        path.write_text(f"---\nname: gm-{role}\ndescription: gm {role}\nmodel: {m['id']}\n"
+                        f"effort: {m['effort']}\n---\n{prompt}\n")
+    if resolved["lead"]["available"]:
+        print(f"lead (your main chat): claude --model {resolved['lead']['id']} "
+              f"--effort {resolved['lead']['effort']}")

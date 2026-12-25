@@ -1,0 +1,204 @@
+"""Worker runner ("process" backend) and the broker that imports results.
+
+This is NOT a VM: the guest gets its own tree (no .git), HOME, scrubbed environment and
+process group, but runs as the same user and can reach the host filesystem and network."""
+import json, os, shutil, subprocess, sys, time
+from pathlib import Path
+
+from . import models, worktrees
+from .config import TOOL_ROOT
+from .util import atomic_write, export_tree, file_digest, git, under, write_json
+
+
+class Guest:
+    def __init__(self, cfg, job, task, base):
+        self.cfg, self.task, self.base = cfg, task, base
+        self.root = cfg.state / "guests" / job / task.id
+        self.src, self.artifacts = self.root / "src", self.root / "artifacts"
+        if self.root.exists():
+            self.root.rename(self.root.with_name(f"{task.id}.{time.time_ns()}"))  # keep, don't wipe
+        export_tree(cfg.repo, base, self.src)
+        self.artifacts.mkdir()
+        (self.root / "home").mkdir()
+        write_json(self.root / "brief.json", task.__dict__)
+
+    def env(self):
+        keep = {k: os.environ[k] for k in ("PATH", "LANG", "GM_MODEL_CALLS") if k in os.environ}
+        env = {**keep, "HOME": str(self.root / "home"), "GM_ARTIFACTS": str(self.artifacts),
+               "PYTHONPATH": str(TOOL_ROOT), "GM_CONFIG": str(self.cfg.path),
+               "PYTHONDONTWRITEBYTECODE": "1"}
+        if os.environ.get("GM_BLENDER_PYTHON"):
+            env["GM_BLENDER_PYTHON"] = os.environ["GM_BLENDER_PYTHON"]
+        return env
+
+    def argv(self):
+        if self.task.command:
+            return [sys.executable if a == "{python}" else a for a in self.task.command]
+        if not models.calls_enabled():
+            raise models.ModelCallsDisabled(f"{self.task.id} needs a model and calls are disabled")
+        if not self.cfg["pool"]["allow_model_credentials"]:
+            raise RuntimeError(f"{self.task.id}: model worker needs credentials in the guest; "
+                               "the process backend can't protect them (pool.allow_model_credentials)")
+        catalog, why = models.fetch_catalog()
+        m = models.resolve(self.cfg["models"], catalog, why)[self.task.role]
+        if not m["available"]:
+            raise RuntimeError(f"{self.task.role}: {m['label']} unavailable: {m['why']}")
+        brief = (self.root / "brief.json").read_text()
+        return [a.format(brief=brief, model_id=m["id"], effort=m["effort"])
+                for a in self.cfg["pool"]["model_command"]]
+
+    def spawn(self):
+        argv = self.argv()
+        env = self.env()
+        if not self.task.command and os.environ.get("ANTHROPIC_API_KEY"):
+            env["ANTHROPIC_API_KEY"] = os.environ["ANTHROPIC_API_KEY"]
+        log = open(self.artifacts / "worker.log", "wb")
+        return subprocess.Popen(argv, cwd=self.src, env=env, stdout=log, stderr=log,
+                                start_new_session=True)
+
+    def changes(self):
+        """Files the guest added or modified, relative to base."""
+        base = dict()
+        for line in git(self.cfg.repo, "ls-tree", "-r", self.base).splitlines():
+            meta, path = line.split("\t", 1)
+            base[path] = meta.split()[2]
+        out, present = [], set()
+        for p in sorted(self.src.rglob("*")):
+            rel = p.relative_to(self.src).as_posix()
+            if p.is_symlink():
+                if rel not in base:
+                    raise PermissionError(f"symlink from guest refused: {rel}")
+                present.add(rel)
+            elif p.is_file() and "__pycache__" not in rel and not rel.endswith(".blend1"):
+                present.add(rel)
+                if git(self.cfg.repo, "hash-object", "--no-filters", str(p)) != base.get(rel):
+                    out.append(rel)
+        deleted = sorted(set(base) - present)
+        return out, deleted
+
+
+def broker_import(cfg, job, guest):
+    """Copy approved changes into the task's branch. Out-of-scope writes reject the whole result."""
+    task = guest.task
+    changed, deleted = guest.changes()
+    bad = [p for p in changed + deleted if not under(p, task.owned_paths)]
+    if bad:
+        raise PermissionError(f"{task.id} wrote outside its scope: {bad}")
+    missing = [a for a in task.artifacts if not (guest.src / a).is_file()]
+    if missing:
+        raise FileNotFoundError(f"{task.id} did not produce {missing}")
+    if not changed and not deleted:
+        raise RuntimeError(f"{task.id} produced no change")
+    branch, wt = worktrees.add(cfg, job, task.id, guest.base)
+    for rel in changed:
+        (wt / rel).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(guest.src / rel, wt / rel)
+    for rel in deleted:
+        (wt / rel).unlink()
+    git(wt, "add", "-A", "--", *changed, *deleted)
+    git(wt, "commit", "-q", "-m", f"{job}: {task.id}")
+    return branch, git(wt, "rev-parse", "HEAD")
+
+
+def dispatch(cfg, sched, job, tasks, base, say=print, poll=0.1):
+    """Run independent tasks in parallel; a task starts once its deps have imported.
+    A dependent task sees the same pinned base plus its deps' artifacts."""
+    results, running, pending = {}, {}, {t.id: t for t in tasks}
+    while pending or running:
+        for tid, t in list(pending.items()):
+            failed = [d for d in t.deps if results.get(d, {}).get("ok") is False]
+            if failed:
+                results[tid] = {"ok": False, "error": f"blocked by {failed}: {t.if_blocked}"}
+                del pending[tid]
+                continue
+            if not all(d in results for d in t.deps):
+                continue
+            jid = f"{job}/{tid}"
+            state = sched.state_of(jid)
+            if state not in ("queued", "granted"):
+                if state in ("stopped", "expired"):
+                    results[tid] = {"ok": False, "error": state}
+                    del pending[tid]
+                    continue
+                sched.submit(jid, dict(t.resources), branch=f"gm/{job}/{tid}")
+                state = sched.state_of(jid)
+            if state != "granted":
+                continue
+            del pending[tid]
+            try:
+                guest = Guest(cfg, job, t, base)
+                for d in t.deps:
+                    for a in results[d]["artifacts"]:
+                        (guest.src / a).parent.mkdir(parents=True, exist_ok=True)
+                        shutil.copyfile(results[d]["guest_src"] / a, guest.src / a)
+                proc = guest.spawn()
+            except Exception as e:
+                sched.started(jid, -1)
+                sched.exited(jid, ok=False)
+                results[tid] = {"ok": False, "error": str(e)}
+                continue
+            sched.started(jid, proc.pid)
+            say(f"  start {jid} pid={proc.pid}")
+            running[tid] = (proc, guest, jid, time.monotonic())
+        for tid, (proc, guest, jid, t0) in list(running.items()):
+            events = guest.artifacts / "events.jsonl"
+            if sched.state_of(jid) == "running":
+                sched.heartbeat(jid, events.stat().st_size if events.exists() else None)
+            if sched.snapshot()["paused"]:
+                t0 = time.monotonic()  # Pause All must not burn a worker's timeout
+                running[tid] = (proc, guest, jid, t0)
+            code = proc.poll()
+            if code is None:
+                if time.monotonic() - t0 > guest.task.timeout_s:
+                    sched.stop(f"gm/{job}/{tid}")
+                continue
+            if not sched.exited(jid, ok=code == 0):
+                sched.stop(f"gm/{job}/{guest.task.id}")  # reap stragglers before releasing
+                continue
+            del running[tid]
+            try:
+                if code:
+                    log = (guest.artifacts / "worker.log").read_text(errors="replace")[-600:]
+                    raise RuntimeError(f"worker exit {code}: {log}")
+                # deps' artifacts were seeded into this guest; they aren't this task's changes
+                for d in guest.task.deps:
+                    for a in results[d]["artifacts"]:
+                        if file_digest(guest.src / a) == file_digest(results[d]["guest_src"] / a):
+                            orig = subprocess.run(["git", "show", f"{base}:{a}"], cwd=cfg.repo,
+                                                  capture_output=True)
+                            if orig.returncode:
+                                (guest.src / a).unlink()
+                            else:
+                                (guest.src / a).write_bytes(orig.stdout)
+                branch, commit = broker_import(cfg, job, guest)
+                results[tid] = {"ok": True, "branch": branch, "commit": commit,
+                                "artifacts": list(guest.task.artifacts),
+                                "guest_src": cfg.state / "worktrees" / job / tid}
+            except Exception as e:
+                results[tid] = {"ok": False, "error": str(e)}
+            say(f"  done  {jid} ok={results[tid]['ok']} {results[tid].get('error', '')}")
+        sched.tick()
+        time.sleep(poll)
+    return results
+
+
+def checkpoint(artifacts, name, data: bytes):
+    """Atomic checkpoint + digest; a torn write never replaces the last valid one."""
+    seq = len(list(Path(artifacts).glob(f"{name}.*.ckpt")))
+    path = Path(artifacts) / f"{name}.{seq:06d}.ckpt"
+    atomic_write(path, data)
+    atomic_write(path.with_suffix(".sha256"), file_digest(path))
+
+
+def last_checkpoint(artifacts, name):
+    for path in sorted(Path(artifacts).glob(f"{name}.*.ckpt"), reverse=True):
+        sha = path.with_suffix(".sha256")
+        if sha.exists() and sha.read_text() == file_digest(path):
+            return path
+    return None
+
+
+def emit(event: str, **kw):
+    """Workers call this to report real operations (no fake cursor on headless jobs)."""
+    with open(Path(os.environ["GM_ARTIFACTS"]) / "events.jsonl", "a") as f:
+        f.write(json.dumps({"t": time.time(), "event": event, **kw}) + "\n")

@@ -1,0 +1,6 @@
+.gm/
+.venv/
+__pycache__/
+*.pyc
+*.blend1
+.claude/agents/

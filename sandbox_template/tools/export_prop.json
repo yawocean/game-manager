@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "script": "recipes/export_prop.py",
+  "inputs": ["assets/crate.blend"],
+  "output": "crate.glb",
+  "timeout_s": 300,
+  "resources": {"cpu": 1, "ram_mb": 1024, "vram_mb": 0},
+  "controls": {
+    "positive": {"args": [], "check": "names"},
+    "negative": {"args": ["--name", "Bad Name"], "check": "names"}
+  }
+}
