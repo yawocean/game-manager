@@ -28,6 +28,8 @@ def libraries():
             (user32.CreateWindowExW, c_void_p, c_uint, c_wchar_p, c_wchar_p, c_uint, c_int, c_int, c_int, c_int,
              c_void_p, c_void_p, c_void_p, c_void_p),
             (user32.ShowWindow, c_int, c_void_p, c_int),
+            (user32.GetWindowLongW, c_int, c_void_p, c_int),
+            (user32.SetWindowLongW, c_int, c_void_p, c_int, c_int),
             (user32.UpdateLayeredWindow, c_int, c_void_p, c_void_p, c_void_p, c_void_p, c_void_p, c_void_p, c_uint,
              c_void_p, c_uint),
             (user32.SystemParametersInfoW, c_int, c_uint, c_uint, c_void_p, c_uint),
@@ -71,6 +73,13 @@ class Window:
         if not self.shown:
             self.user32.ShowWindow(self.handle, 4)  # shown without being activated
             self.shown = True
+
+    def solid(self, on):
+        """Take clicks (to be dragged) or let them through."""
+        if on != getattr(self, "is_solid", False):
+            style = self.user32.GetWindowLongW(self.handle, -20)
+            self.user32.SetWindowLongW(self.handle, -20, style & ~0x20 if on else style | 0x20)
+            self.is_solid = on
 
     def hide(self):
         if self.shown:

@@ -100,6 +100,8 @@ class Assistant:
         if done:
             return self.speak(done)
         if self.controller:
+            if (name := control.named(text)) and (where := self.controller.find(name)):
+                return self.show(point=where)
             actions = control.instant(text)
             if actions:  # typing, keys, scrolling: done the moment the words are known
                 self.controller.stopped.clear()
@@ -170,7 +172,7 @@ class Warm:
         self.turns = 0
 
     def ask(self, text, on_text):
-        if not self.proc or self.proc.poll() is not None or self.turns >= (6 if self.role != "utility" else 20):  # keep context small
+        if not self.proc or self.proc.poll() is not None or self.turns >= (4 if self.system == control.SYSTEM else 20):  # keep context small
             self.close()
             self.start()
         self.turns += 1
@@ -221,7 +223,7 @@ class Microphone:
             raise RuntimeError(f"voice needs: pip install -r requirements-voice.txt ({e.name} is missing)")
         self.sd = sounddevice
         # downloaded once, then loaded before the first key press
-        self.model = WhisperModel("base.en", device="cpu", compute_type="int8")
+        self.model = WhisperModel("tiny.en", device="cpu", compute_type="int8")
         self.chunks, self.stream = [], None
 
     def start(self):
@@ -237,7 +239,8 @@ class Microphone:
         audio = np.concatenate(self.chunks) if self.chunks else np.zeros(0, "float32")
         if len(audio) < 16000 * 0.3:
             return ""
-        segments, _ = self.model.transcribe(audio, beam_size=1, vad_filter=True, language="en")
+        segments, _ = self.model.transcribe(audio, beam_size=1, vad_filter=True, language="en",
+                                          without_timestamps=True, condition_on_previous_text=False)
         return " ".join(s.text.strip() for s in segments).strip()
 
 
@@ -303,7 +306,8 @@ def start(app):
     speaker = speech.PiperSpeaker(voice_name) if speech.installed(voice_name) else Speaker()
     mic, clicked = Microphone(), threading.Event()
     overlay = Overlay(app, speaker.say, clicked)
-    chat, eyes = Warm(app), Warm(app, "lead", control.SYSTEM)
+    fast = config.load(app.store.repo())["models"]["utility"].get("id")  # the quickest model, if set up
+    chat, eyes = Warm(app), Warm(app, "utility" if fast else "lead", control.SYSTEM)
     controller = control.Controller(control.Desktop(), eyes.ask, overlay.post)
     for warm in (chat, eyes):  # start both now, so the first request does not wait for them
         threading.Thread(target=lambda w=warm: w.start(), daemon=True).start()

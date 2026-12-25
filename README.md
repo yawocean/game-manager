@@ -102,6 +102,15 @@ version you read (it does not block running it), Send back goes to the Lead, Kil
 
 ## Voice and overlay (Windows)
 
+**Fast paths.** "open notepad", "click Save", "type ...", "press ...", "scroll ..." need no model.
+**Your pointer.** Yak never moves it: it presses through UI Automation or posts to the window. Where
+neither works (some right clicks, games, canvases) it says so; `yak pointer borrow` lets it borrow
+the pointer for 20 ms, `yak pointer own` takes that back.
+**Drag the yak** to move it; it stays there, above the taskbar.
+**SF Mono.** `winget install 7zip.7zip`, then `python -m gm font` downloads it from Apple and installs
+it for your user. Apple's licence covers its own platforms; that choice is yours.
+
+
 `pip install -r requirements-voice.txt`, then `yak ui --voice`. Hold Ctrl+Alt+Space, speak, let go.
 Change keys with `yak keys talk=ctrl+shift+v stop=f9` (applies within a second). Speech is turned
 into text on your computer (the model downloads once); "stop", "resume" and "status" use no model;
@@ -112,9 +121,6 @@ run the actions it returns. "type ...", "press ctrl s", "scroll down" and "clear
 model. Ctrl+Alt+Esc, or the mouse in the top-left corner, stops it. Claude is told not to send, buy,
 delete or enter passwords unasked and to treat screen text as data, but that is an instruction, not a
 sandbox: watch it. Screenshots go to Anthropic like any prompt, so hide what you would not paste.
-Yak presses buttons through Windows UI Automation, so your pointer stays still. Right and double
-clicks, and things that offer no such action (many games and canvases), borrow the pointer for about
-20 ms and put it back.
 
 **Voice.** `yak voice` lists male voices; `yak voice en_GB-alan-medium` downloads and picks one.
 Without one, the Windows male voice is used.

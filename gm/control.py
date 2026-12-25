@@ -4,7 +4,8 @@ comes back, and they run at once. The stop key (or the mouse in the top-left cor
 Only Windows input is real; everything that decides what to do is plain Python and tested."""
 import base64, io, json, re, threading, time
 
-from . import osproc
+from . import appstate, osproc
+from .util import read_json
 
 SYSTEM = """You operate the owner's Windows computer for them. Each message holds their request and a
 screenshot. Answer with JSON only:
@@ -64,12 +65,22 @@ def parse(reply):
     return str(data.get("say") or ""), actions, bool(data.get("done", True))
 
 
+def named(text):
+    """"click Save" presses the control of that name, with no screenshot and no model."""
+    m = re.fullmatch(r"(?i)(?:click|press the|hit)\s+(?:on\s+)?(?:the\s+)?(.{1,40}?)(?:\s+button)?[.!?]*", text.strip())
+    return m[1] if m and len(m[1].split()) <= 4 else None
+
+
 def instant(text):
     """Requests that need no model and no screenshot."""
     said = text.strip()
     low = re.sub(r"[.!?]+$", "", said.lower())
     if m := re.match(r"(?i)type[ ,:]+(.+)$", said, re.S):
         return [{"type": "type", "text": m[1]}]
+    if (m := re.fullmatch(r"(?:open|launch|start)\s+(.+)", low)) and len(m[1].split()) <= 3 \
+            and m[1].split()[0] not in ("the", "a", "an", "my", "this", "that", "it") and " and " not in m[1]:
+        return [{"type": "key", "keys": "win"}, {"type": "wait", "ms": 200}, {"type": "type", "text": m[1]},
+                {"type": "wait", "ms": 300}, {"type": "key", "keys": "enter"}]
     if m := re.fullmatch(r"press (.+)", low):
         try:
             codes(m[1])
@@ -106,6 +117,72 @@ def quiet_click(x, y, automation=None):
     except Exception:  # not installed, or the app answers badly: click normally
         pass
     return False
+
+
+# these windows ignore messages sent to them, so only UI Automation or the real pointer works
+DEAF = ("Chrome_", "Mozilla", "Intermediate D3D", "UnityWndClass", "UnrealWindow")
+
+
+def may_borrow():
+    return bool(read_json(appstate.home() / "pointer.json", {}).get("borrow"))
+
+
+def post_click(x, y, button="left", double=False, api=None):
+    """Send the click to the window itself; the pointer never moves. False if it would be ignored."""
+    api = api or WindowApi()
+    window = api.at(int(x), int(y))
+    if not window or api.class_name(window).startswith(DEAF):
+        return False
+    cx, cy = api.local(window, int(x), int(y))
+    where = (cy << 16) | (cx & 0xFFFF)
+    down, up, twice, held = (0x204, 0x205, 0x206, 2) if button == "right" else (0x201, 0x202, 0x203, 1)
+    for message, state in [(0x200, 0), (down, held), (up, 0)] + ([(twice, held), (up, 0)] if double else []):
+        api.post(window, message, state, where)
+    return True
+
+
+class WindowApi:
+    def __init__(self):
+        import ctypes
+        from ctypes import wintypes
+        self.ctypes, self.wt = ctypes, wintypes
+        self.user32 = u = ctypes.WinDLL("user32")
+        u.WindowFromPoint.restype, u.WindowFromPoint.argtypes = wintypes.HWND, [wintypes.POINT]
+        u.ScreenToClient.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.POINT)]
+        u.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+        u.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+
+    def at(self, x, y):
+        return self.user32.WindowFromPoint(self.wt.POINT(x, y))
+
+    def class_name(self, window):
+        name = self.ctypes.create_unicode_buffer(128)
+        self.user32.GetClassNameW(window, name, 128)
+        return name.value
+
+    def local(self, window, x, y):
+        point = self.wt.POINT(x, y)
+        self.user32.ScreenToClient(window, self.ctypes.byref(point))
+        return point.x, point.y
+
+    def post(self, window, message, state, where):
+        self.user32.PostMessageW(window, message, state, where)
+
+
+def press_named(name, automation=None):
+    """Press the control called `name` in the window in front. Where it was, or None."""
+    try:
+        if automation is None:
+            import uiautomation as automation
+        with automation.UIAutomationInitializerInThread():
+            found = automation.GetForegroundControl().Control(searchDepth=12, RegexName=f"(?i)^{re.escape(name)}$")
+            if not found.Exists(0.3, 0.05):
+                return None
+            box = found.BoundingRectangle
+            where = ((box.left + box.right) / 2, (box.top + box.bottom) / 2)
+            return where if quiet_click(*where, automation) else None
+    except Exception:
+        return None
 
 
 class Desktop:
@@ -154,6 +231,11 @@ class Desktop:
         from ctypes import wintypes
         if button == "left" and not double and quiet_click(x, y):
             return
+        if post_click(x, y, button, double):
+            return
+        if not may_borrow():
+            raise RuntimeError("That one needs the real pointer, and I leave yours alone. "
+                               "Run yak pointer borrow if you want me to.")
         down, up = (8, 16) if button == "right" else (2, 4)
         mine = wintypes.POINT()
         self.user32.GetCursorPos(self.ctypes.byref(mine))
@@ -168,6 +250,9 @@ class Desktop:
         # the wheel goes to whatever is under your own pointer
         self.user32.mouse_event(0x800, 0, 0, self.ctypes.c_int(dy * 120), 0)
 
+    def press(self, name):
+        return press_named(name)
+
     def at_corner(self):
         from ctypes import wintypes
         p = wintypes.POINT()
@@ -178,10 +263,10 @@ class Desktop:
         """(base64 JPEG, screen pixels per image pixel)."""
         from PIL import ImageGrab
         image = ImageGrab.grab()
-        scale = max(1.0, image.width / 1280)
+        scale = max(1.0, image.width / 1024)
         image = image.convert("RGB").resize((round(image.width / scale), round(image.height / scale)))
         out = io.BytesIO()
-        image.save(out, "JPEG", quality=70)
+        image.save(out, "JPEG", quality=60)
         return base64.b64encode(out.getvalue()).decode(), scale
 
 
@@ -189,6 +274,11 @@ class Controller:
     def __init__(self, desktop, ask, show=lambda **_: None):
         self.desktop, self.ask, self.show = desktop, ask, show
         self.stopped = threading.Event()
+
+    def find(self, name):
+        """Press by name, if the desktop can."""
+        press = getattr(self.desktop, "press", None)
+        return press(name) if press else None
 
     def perform(self, actions, scale=1.0):
         for a in actions:

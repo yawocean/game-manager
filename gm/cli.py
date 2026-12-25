@@ -53,7 +53,8 @@ def main(argv=None):
     cmd("app", "Yak in its own window",
         a("--voice", action="store_true", help="talk button, hold-to-talk and overlay (Windows)"))
     cmd("shortcut", "put a Yak icon on the Windows desktop")
-    cmd("font", "use your own SF Mono file in the app: font path/to/SFMono-Regular.otf", a("file"))
+    cmd("font", "get SF Mono from Apple, or use a file you have: font [path.otf]", a("file", nargs="?"))
+    cmd("pointer", "may Yak borrow your pointer when nothing else works: pointer borrow|own", a("mode", choices=["borrow", "own"]))
     cmd("voice", "list Yak's voices, or pick one: voice en_GB-alan-medium",
         a("name", nargs="?"))
     cmd("keys", "show or change the voice keys, e.g. keys talk=ctrl+shift+v",
@@ -85,6 +86,16 @@ def main(argv=None):
         if args.cmd == "app":
             return desktop.serve(args.repo, args.voice)
         print(desktop.shortcut(args.repo))
+        return 0
+    if args.cmd == "pointer":
+        from . import appstate
+        from .util import write_json
+        appstate.home().mkdir(parents=True, exist_ok=True)
+        write_json(appstate.home() / "pointer.json", {"borrow": args.mode == "borrow"})
+        return 0
+    if args.cmd == "font" and not args.file:
+        from . import fonts
+        show({"font": str(fonts.fetch())})
         return 0
     if args.cmd == "font":
         import shutil

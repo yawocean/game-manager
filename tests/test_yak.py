@@ -135,8 +135,16 @@ def test_overlay_yak_is_small_and_stands_on_the_taskbar(screen):
     assert 170 < right - left < 225 and x + right <= 1920 and 1015 < y + bottom <= 1032
     assert screen.bubble_window.picture is None
     screen.mouse = (x + 100, y + 150)
-    screen.run_for(1)
-    assert screen.pet_window.opacity < 0.3  # out of the way of what is under it
+    pressed = [True]
+    screen.button_down = lambda: pressed[0]
+    screen.run_for(0.2)
+    screen.mouse = (x - 300, y - 250)  # picked up and carried
+    screen.run_for(0.2)
+    pressed[0] = False
+    screen.run_for(0.2)
+    assert screen.pet_window.place == (x - 400, y - 400) and screen.pet_window.opacity == 1
+    screen.run_for(60)
+    assert screen.pet_window.place == (x - 400, y - 400)  # stays where you put it
 
 
 def test_it_turns_through_real_views_and_never_flips():

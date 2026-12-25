@@ -134,3 +134,40 @@ def test_buttons_are_pressed_without_the_pointer():
     assert control.quiet_click(1, 2, screen("EditControl"))
     assert not control.quiet_click(1, 2, screen("PaneControl"))  # nothing to press: ordinary click
     assert pressed == ["invoke", "focus"]
+
+
+def test_clicks_are_posted_to_the_window_and_the_pointer_is_left_alone():
+    sent = []
+
+    class Api:
+        kind = "Button"
+        at = lambda self, x, y: 7
+        class_name = lambda self, w: self.kind
+        local = lambda self, w, x, y: (x - 10, y - 10)
+        post = lambda self, w, m, s, where: sent.append((m, where))
+    assert control.post_click(30, 40, "right", api=Api())
+    assert [m for m, _ in sent] == [0x200, 0x204, 0x205] and sent[0][1] == (30 << 16) | 20
+    Api.kind = "Chrome_WidgetWin_1"
+    assert not control.post_click(30, 40, api=Api())
+
+
+def test_open_and_click_by_name_need_no_model():
+    assert control.instant("open notepad")[2] == {"type": "type", "text": "notepad"}
+    assert control.instant("open the browser") is None
+    assert control.named("click Save.") == "Save"
+    assert control.named("click the big red one in the corner") is None
+
+
+def test_sf_mono_is_unpacked_from_nested_archives(tmp_path, monkeypatch):
+    from pathlib import Path
+    from gm import fonts
+    monkeypatch.setenv("GM_HOME", str(tmp_path))
+    monkeypatch.setattr(fonts, "seven_zip", lambda: "7z")
+    layers = {"SF-Mono.dmg": "SF Mono.pkg", "SF Mono.pkg": "Payload~", "Payload~": "SFMono-Regular.otf"}
+
+    def run(argv, **_):
+        out = Path(argv[3][2:])
+        out.mkdir(parents=True, exist_ok=True)
+        (out / layers[Path(argv[4]).name]).write_bytes(b"font")
+    folder = fonts.fetch(download=lambda url, to: Path(to).write_bytes(b"dmg"), run=run)
+    assert (folder / "sfmono.otf").read_bytes() == b"font"

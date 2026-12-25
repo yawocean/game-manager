@@ -3,7 +3,8 @@ busy agent. The yak and its bubble have windows of their own, for smooth edges. 
 own only while you are in another window."""
 import math, queue, time
 
-from . import bubble, config, cursors, ink, layered, pet, scheduler
+from . import appstate, bubble, config, cursors, ink, layered, pet, scheduler
+from .util import read_json, write_json
 
 CLEAR = "#010203"  # this colour is see-through
 
@@ -40,6 +41,7 @@ class Overlay:
         user32.SetWindowLongW(hwnd, -20, style)
         self.rows, self.read_at = [], 0
         self.meet(layered.Window(), layered.Window(), layered.work_area())
+        self.button_down = lambda: bool(self.user32.GetAsyncKeyState(1) & 0x8000)
         self.clicked = clicked
         if clicked is not None:
             self.talk_button()
@@ -81,6 +83,9 @@ class Overlay:
         self.away, self.stroll_to, self.stroll_at = 0.0, None, time.time() + 20  # pixels left of its corner
         # cursor windows are made as they are needed, one per agent and one for Yak
         self.make, self.cursors, self.goal, self.goal_until = type(pet_window), {}, None, 0
+        self.button_down = lambda: False  # the left mouse button; set for real on Windows
+        self.was_down = False
+        self.grab, self.moved = None, list(read_json(appstate.home() / "yak-place.json", {}).get("moved", [0, 0]))
 
     def paint_cursors(self, now):
         s, scale = self.state, self.scale
@@ -88,7 +93,7 @@ class Overlay:
         want = {}
         acting = now < self.goal_until
         if acting or s["listening"] or now < self.talk_until:  # at its work, else resting by the yak
-            x, y = self.goal if acting else (right - self.away - 250 * scale, bottom - 150 * scale)
+            x, y = self.goal if acting else (right - self.away + self.moved[0] - 250 * scale, bottom + self.moved[1] - 150 * scale)
             want["yak"] = ("Yak", cursors.YAK, x, y)
         for i, (label, state) in enumerate(self.rows[:6]):
             color = "#ffb020" if state == "waiting" else cursors.COLORS[i % len(cursors.COLORS)]
@@ -145,7 +150,7 @@ class Overlay:
 
     def stroll(self, now, step):
         """Now and then, with nothing going on, it walks along the bottom right of the screen and back."""
-        if self.stroll_to is None and now > self.stroll_at:
+        if self.stroll_to is None and now > self.stroll_at and self.moved == [0, 0]:  # not once you have placed it
             reach = 0.22 * (self.area[2] - self.area[0])
             self.stroll_to = 0 if self.away > reach / 2 else reach * (0.6 + 0.4 * self.yak.rand())
         if self.stroll_to is None:
@@ -167,11 +172,35 @@ class Overlay:
         self.yak.set(state)
         self.yak.step(step)
         (w, h), (_, _, right, bottom) = self.painter.size, self.area
-        x, y = right - w + round(14 * self.scale - self.away), bottom - h
+        picture = self.painter.paint(self.yak)
+        x, y = self.place(right - w + round(14 * self.scale - self.away), bottom - h, w, h)
+        self.pet_window.show(picture, x, y, self.alpha)
+        self.drag(picture, x, y)
+
+    def place(self, x, y, w, h):
+        """Where the owner left it, never under the taskbar or off the screen."""
+        left, top, right, bottom = self.area
+        return (max(left, min(right - w + round(14 * self.scale), x + self.moved[0])),
+                max(top, min(bottom - h, y + self.moved[1])))
+
+    def drag(self, picture, x, y):
+        """Clicks pass through everywhere except on the yak itself, where it can be picked up."""
         px, py = self.root.winfo_pointerxy()
-        near = x < px < x + w and y < py < y + h
-        self.alpha += ((0.22 if near else 1) - self.alpha) * min(1, step * 10)  # fades while you work under it
-        self.pet_window.show(self.painter.paint(self.yak), x, y, self.alpha)
+        dx, dy = int(px - x), int(py - y)
+        over = 0 <= dx < picture.width and 0 <= dy < picture.height and picture.getpixel((dx, dy))[3] > 40
+        down = self.button_down()
+        if down and not self.was_down and over:
+            self.grab = px - self.moved[0], py - self.moved[1]
+        elif not down and self.grab:
+            self.grab = None
+            appstate.home().mkdir(parents=True, exist_ok=True)
+            write_json(appstate.home() / "yak-place.json", {"moved": self.moved})
+        if self.grab:
+            self.moved = [px - self.grab[0], py - self.grab[1]]
+        self.was_down = down
+        solid = getattr(self.pet_window, "solid", None)
+        if solid:
+            solid(bool(over or self.grab))
 
     def paint_bubble(self, now, step):
         s = self.state
@@ -192,8 +221,8 @@ class Overlay:
         if abs(size - 1) > 0.004:
             picture = picture.resize((round(picture.width * size), round(picture.height * size)))
         pad, (_, _, right, bottom) = bubble.PAD * self.scale * size, self.area
-        x = max(self.area[0], right - self.away - 20 * self.scale - picture.width + pad)
-        y = bottom - 246 * self.scale - picture.height + pad + 14 * self.scale * (1 - self.pop)
+        x = max(self.area[0], min(right - picture.width + pad, right - self.away + self.moved[0] - 20 * self.scale - picture.width + pad))
+        y = bottom + self.moved[1] - 246 * self.scale - picture.height + pad + 14 * self.scale * (1 - self.pop)
         self.bubble_window.show(picture, x, max(y, self.area[1]), min(1, max(0, self.pop)))
 
     def draw(self):
