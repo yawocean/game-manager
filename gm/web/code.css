@@ -1,2 +1,7 @@
 .codetab .source{margin:0;max-height:420px;overflow:auto;padding:14px 16px;border:1px solid var(--line);border-radius:16px;background:rgba(14,10,24,.55);font:12px/1.55 "Yak SF Mono","SF Mono",ui-monospace,Consolas,monospace;white-space:pre;flex:none}
 .codetab td:last-child{white-space:nowrap}
+#modal .glass.picker{width:min(560px,94vw)}
+.picklist{height:min(320px,48vh);overflow:auto;border:1px solid var(--line);border-radius:12px;padding:4px;display:flex;flex-direction:column}
+.picklist button{display:flex;align-items:center;gap:9px;text-align:left;flex:none}
+.picklist .grow{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.picker [aria-pressed="true"]{background:rgba(255,255,255,.16)}

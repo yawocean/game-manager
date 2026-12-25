@@ -122,8 +122,10 @@ async function refresh() {
   renderSidebar(); updateStatusbar(); syncPane();
 }
 async function newSession(path = repo()) {
-  const v = await form('New project', [{name: 'game', label: 'Which project? Each session is one project, with its own brain.', placeholder: 'e.g. Tundra Run, or Portfolio site', required: true}], 'Create');
+  const v = await form('New project', [{name: 'where', label: 'Folder or repository', value: path, options: [...S.boot.repos.map(r => [r.path, r.name]), ['', 'Choose another folder or GitHub repo…']]},
+    {name: 'game', label: 'Which project? Each session is one project, with its own brain.', placeholder: 'e.g. Tundra Run, or Portfolio site', required: true}], 'Create');
   if (!v?.game.trim()) return false;
+  if (!v.where) { if (!await addRepo()) return false; path = repo(); } else path = S.repo = v.where;
   const {id} = await act('new_session', {repo: path, game: v.game}); await refresh(); go('session', id); $('#prompt')?.focus(); return true;
 }
 async function send(text) {
@@ -132,8 +134,11 @@ async function send(text) {
   poll(true); return true;
 }
 async function addRepo() {
-  const v = await form('Add a project', [{name: 'path', label: 'Folder on this computer, or a GitHub address to clone', placeholder: '~/my-project or https://github.com/you/repo', required: true}], 'Add');
-  if (v?.path) { S.repo = (await act('add_folder', v)).path; await refresh(); go('session', S.boot.repos.find(r => r.path === S.repo)?.sessions[0]?.id || null); toast('Project added'); }
+  const path = await pickProject();
+  if (!path) return false;
+  toast('Opening…');
+  S.repo = (await act('add_folder', {path})).path; await refresh(); go('session', S.boot.repos.find(r => r.path === S.repo)?.sessions[0]?.id || null); toast('Folder added');
+  return true;
 }
 async function setting(change) { if (!S.session && !await newSession()) return; await act('settings', {session: S.session, ...change}); await refresh(); }
 async function sideChat(s, agent) { const {id} = await act('side_chat', {session: s.id, agent}); await refresh(); go('session', id); }
@@ -277,7 +282,7 @@ function updateStatusbar() {
   bar.replaceChildren(
     btn([icon('repo'), repoName()], e => menu(e.currentTarget, ['Repository',
       ...S.boot.repos.map(r => ({label: r.name, tick: r.path === repo(), run: () => { if (r.path === repo()) return; S.repo = r.path; go('session', r.sessions[0]?.id || null); }})),
-      '-', {label: 'Add repository…', icon: 'plus', run: addRepo}])),
+      '-', {label: 'Open folder or repository…', icon: 'plus', run: safe(addRepo)}])),
     (() => {
       const cloud = localStorage.getItem('yak.where') === 'cloud';
       const pick = where => () => { localStorage.setItem('yak.where', where); renderMain(); };

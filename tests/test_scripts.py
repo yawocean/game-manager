@@ -62,3 +62,30 @@ def test_code_tab_renders(app):
         assert problems == []
         browser.close()
     server.shutdown()
+
+
+def test_picker_browses_folders_and_opens_one(app, tmp_path):
+    sync = pytest.importorskip("playwright.sync_api")
+    (tmp_path / "other").mkdir()
+    server = ThreadingHTTPServer(("127.0.0.1", 0), ui.handler(app))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    with sync.sync_playwright() as p:
+        browser = p.chromium.launch(executable_path=os.environ.get("GM_CHROMIUM") or None)
+        page = browser.new_page()
+        page.goto(f"http://127.0.0.1:{server.server_port}/?t={app.token}")
+        page.locator("#statusbar button").first.click()
+        page.locator("#menu button", has_text="Open folder or repository").click()
+        box = page.get_by_label("Path or GitHub address")
+        box.fill(str(tmp_path))
+        box.press("Enter")
+        page.locator(".picklist button", has_text="other").click()
+        page.locator(".picklist button", has_text="..").wait_for()
+        page.wait_for_timeout(300)
+        page.get_by_role("button", name="Open", exact=True).click()
+        for _ in range(100):
+            if str(tmp_path / "other") in app.store.repos():
+                break
+            page.wait_for_timeout(100)
+        assert str(tmp_path / "other") in app.store.repos()
+        browser.close()
+    server.shutdown()

@@ -4,7 +4,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from . import brain, claude, config, dashboard, floor, improve, loops, merge, scheduler, scripts, side, skills
+from . import brain, claude, config, dashboard, floor, improve, loops, merge, picker, scheduler, scripts, side, skills
 from . import appstate
 from .appstate import Schedules, Store
 from .browser import Browser, normalize
@@ -147,6 +147,10 @@ class App:
             return {"recipes": sorted(p.stem for p in (c.repo / "recipes").glob("*.json")),
                     "rules": sorted(p.stem for p in (c.repo / "rules").glob("*.json")),
                     "lessons": improve.pitfalls(c.repo)}
+        if path == "/api/folders":
+            return picker.folders(q.get("path", ""))
+        if path == "/api/github":
+            return picker.github()
         if path == "/api/code":
             return scripts.listing(repo())
         if path == "/api/code_file":
@@ -326,7 +330,7 @@ def handler(app):
                 font = next(iter(sorted((appstate.home() / "fonts").glob("sfmono.*"))), None)
                 return self.reply(200, font.read_bytes(), "font/otf") if font else self.reply(204, b"", "font/otf")  # none added: not an error
             if url.path in ("/style.css", "/app.js", "/logo.svg", "/dashboard.js", "/dashboard.css",
-                            "/yak.js", "/yak.webp", "/yak.json", "/loops.js", "/loops.css", "/code.js", "/code.css",
+                            "/yak.js", "/yak.webp", "/yak.json", "/loops.js", "/loops.css", "/code.js", "/code.css", "/picker.js",
                             "/floor.js", "/floor.css") and self.local():  # static, holds no secrets
                 f = WEB / url.path[1:]
                 return self.reply(200, f.read_bytes(), TYPES[f.suffix])
