@@ -92,3 +92,27 @@ def test_workers_stay_allowed_and_only_one_yak_runs():
             return 183 if self.again else 0
     k = Kernel()
     assert single.claim("app", k) and not single.claim("app", k)
+
+
+def test_the_lead_keeps_answering_while_workers_run(tmp_path, monkeypatch):
+    import threading
+    from gm import freedom
+    from gm.demo import make_sandbox
+    from gm.harness import Harness
+    repo = make_sandbox(tmp_path / "repo", None).repo
+    (repo / "recipes").mkdir(exist_ok=True)
+    (repo / "recipes" / "export_prop.json").write_text("{}")
+    freedom.switch(True)
+    said, release = [], threading.Event()
+    h = Harness(repo, ask=lambda q: pytest.fail(q), say=said.append)
+    h.background = True
+    plan = {"reply": "on it", "job": "j", "recipe": "export_prop", "tasks": [
+        {"id": "docs", "brief": "Write it down.\n\ntechnical", "role": "researcher", "owned_paths": ["notes/"],
+         "artifacts": ["notes/a.md"], "criteria": ["c"], "if_blocked": "stop"}]}
+    monkeypatch.setattr(h, "lead", lambda message: plan)
+    monkeypatch.setattr(h, "execute", lambda *a: release.wait(20) and "merged")
+    monkeypatch.setattr(h, "record", lambda *a: None)
+    assert h.turn("document it") == "started" and h.running()
+    release.set()
+    h.crews[0].join(20)
+    assert not h.running() and "Done with docs: merged." in said

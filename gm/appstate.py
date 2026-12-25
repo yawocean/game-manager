@@ -48,7 +48,7 @@ class Runner:
     def status(self):
         if self.question:
             return "waiting"
-        if self.busy:
+        if self.busy or (self.harness and self.harness.running()):
             return "working"
         return self.meta.get("status", "idle")
 
@@ -57,6 +57,7 @@ class Runner:
             h = Harness(self.meta["repo"], ask=self.ask, say=lambda t: self.add("gm", t))
             h.session = self.meta.get("lead_session")
             h.lock = RepoLock(self.store.repo_lock(self.meta["repo"]), lambda: self.stopping)
+            h.background = True
             self.harness = h
         self.harness.cfg = config.load(self.meta["repo"])  # `gm setup` may have run since
         lead = self.harness.cfg["models"]["lead"]

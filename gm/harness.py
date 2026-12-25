@@ -1,5 +1,5 @@
 """The app: one chat with the Lead. The Lead proposes a plan; this Python executes it."""
-import contextlib, json, re, shutil, sys, tempfile, time
+import collections, contextlib, json, re, shutil, sys, tempfile, threading, time
 from pathlib import Path
 
 from . import freedom, gates, setup, brain, claude, config, contracts, evidence, improve, incidents, merge, pool, scheduler
@@ -12,6 +12,10 @@ def obj(**props):
 
 
 TEXT, LIST = {"type": "string"}, {"type": "array", "items": {"type": "string"}}
+# one at a time per project: commits and merges. Workers themselves run side by side.
+GIT = collections.defaultdict(threading.RLock)
+
+
 LEAD_SCHEMA = obj(reply=TEXT, job=TEXT, recipe=TEXT, tasks={"type": "array", "items": obj(
     id=TEXT, brief=TEXT, role={"type": "string", "enum": ["builder", "fixer", "researcher", "utility", "workflow"]},
     deps=LIST, owned_paths=LIST, artifacts=LIST, criteria=LIST, if_blocked=TEXT)})
@@ -32,7 +36,10 @@ depend on it. owned_paths may be any folder of this project, e.g. src/ in a Robl
 Begin every brief with a first paragraph the owner can follow with no coding knowledge ("explain like
 I am five"): three or four short sentences on what will be made or fixed, why it matters in the game,
 and how we will know it worked. No file names or jargon there. Then a blank line, then the full
-technical brief, with the detail a worker needs."""
+technical brief, with the detail a worker needs.
+Each task id is one plain word saying what it does (lowercase), such as visuals, combat or docs; never
+t1 or t2. Workers run in the background while you keep talking with the owner, so a new request can
+become new workers at once."""
 FIX_SCHEMA = obj(note=TEXT, resolutions={"type": "array", "items": obj(
     incident=TEXT, how={"type": "string", "enum": ["lint", "regression", "refactor", "defer"]},
     test=TEXT, rule_json=TEXT, bad_args=LIST, why=TEXT)})
@@ -51,7 +58,8 @@ class Harness:
         self.auto = False
         self.game = ""                        # one session, one game
         self.last_reply = ""
-        self.jobs = []                        # branches of the job in flight, for Stop
+        self.jobs = []                        # branches of the jobs in flight, for Stop
+        self.background, self.crews = False, []
         self.lock = contextlib.nullcontext()  # the app serializes jobs per repo
         self.session = read_json(self.cfg.state / "lead.json", {}).get("session")
 
@@ -99,10 +107,11 @@ class Harness:
 
     def commit(self, why):
         """Full access: save whatever is in the project, so workers start from it and nothing is lost."""
-        if freedom.on() and git(self.cfg.repo, "status", "--porcelain"):
-            git(self.cfg.repo, "add", "-A")
-            git(self.cfg.repo, "commit", "-q", "-m", f"Yak: {why}")
-            self.say("committed your project")
+        with GIT[str(self.cfg.repo)]:
+            if freedom.on() and git(self.cfg.repo, "status", "--porcelain"):
+                git(self.cfg.repo, "add", "-A")
+                git(self.cfg.repo, "commit", "-q", "-m", f"Yak: {why}")
+                self.say("committed your project")
 
     def turn(self, message):
         answer = self.lead(message)
@@ -126,16 +135,40 @@ class Harness:
             self.say(f"  [{t.id}] {t.role} writes {', '.join(t.owned_paths)}\n      proof: {'; '.join(t.criteria)}")
         if not (self.auto or freedom.on()) and self.ask("Run this plan? [y/N] ").strip().lower() != "y":
             return None
+        if self.background and freedom.on():  # nothing will be asked, so the chat need not wait
+            worker = threading.Thread(target=self.finish, args=(answer, tasks), daemon=True)
+            self.crews = [t for t in self.crews if t.is_alive()] + [worker]
+            worker.start()
+            self.say("They have started. Keep talking to me while they work.")
+            return "started"
         with self.lock:
             if getattr(self.lock, "stopped", bool)():  # Stop landed between the plan and the workers
                 return None
             outcome = self.execute(answer["job"], answer["recipe"], tasks)
+        self.record(answer, tasks, outcome)
+        return outcome
+
+    def running(self):
+        return any(t.is_alive() for t in self.crews)
+
+    def finish(self, answer, tasks):
+        """A crew in the background: run it, say how it went, write it down."""
+        try:
+            outcome = self.execute(answer["job"], answer["recipe"], tasks)
+            self.record(answer, tasks, outcome)
+            self.say(f"Done with {', '.join(t.id for t in tasks)}: {outcome}.")
+        except claude.UsageLimit as e:
+            self.say(f"subscription usage limit reached, stopping here: {e}")
+        except Exception as e:
+            improve.capture(self.cfg, "crew", answer["job"], str(e))
+            self.say(f"error: {e}")
+
+    def record(self, answer, tasks, outcome):
         try:
             brain.record_job(self.cfg.repo, f"{answer['job']}-{int(time.time()) % 100000}",
                              answer["recipe"], tasks, outcome)
         except Exception as e:  # memory must never turn a shipped job into a failed one
             improve.capture(self.cfg, "brain", "record", str(e))
-        return outcome
 
     def tasks(self, plan):
         if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,40}", plan["job"]):
@@ -162,7 +195,7 @@ class Harness:
         write_json(self.cfg.state / "plans" / f"{job}.json",
                    {"recipe": recipe, "tasks": [t.__dict__ for t in tasks]})
         sched = scheduler.from_config(self.cfg)
-        self.jobs = [f"gm/{job}/{t.id}" for t in tasks]
+        self.jobs = [*self.jobs, *(f"gm/{job}/{t.id}" for t in tasks)]
         # full access works on the branch you are on, like Claude Code; otherwise on main
         target = git(self.cfg.repo, "rev-parse", "--abbrev-ref", "HEAD") if freedom.on() else "main"
         self.commit("before workers")
@@ -178,6 +211,11 @@ class Harness:
         if errors:
             self.say("failed: " + json.dumps(errors, indent=2)[:1500])
             return "failed"
+        with GIT[str(self.cfg.repo)]:
+            return self.land(job, recipe, tasks, res, base, target)
+
+    def land(self, job, recipe, tasks, res, base, target):
+        """Combine, check and merge one crew's work."""
         try:
             cand = merge.integrate(self.cfg, job, [res[t.id]["branch"] for t in tasks], target)
         except RuntimeError as e:
