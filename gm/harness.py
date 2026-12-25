@@ -2,7 +2,7 @@
 import contextlib, json, re, shutil, sys, tempfile, time
 from pathlib import Path
 
-from . import gates, brain, claude, config, contracts, evidence, improve, incidents, merge, pool, scheduler
+from . import gates, setup, brain, claude, config, contracts, evidence, improve, incidents, merge, pool, scheduler
 from . import worktrees
 from .util import git, read_json, write_json
 
@@ -49,6 +49,7 @@ class Harness:
 
     # -- chat -------------------------------------------------------------------------------
     def model(self, role):
+        self.cfg = setup.ensure(self.cfg, role, self.say)
         m = self.cfg["models"][role]
         if not m.get("id"):
             raise RuntimeError(f"{role} ({m['label']}) is not set up: run `gm setup`")

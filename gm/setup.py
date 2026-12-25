@@ -2,7 +2,7 @@
 import re, shutil, tempfile
 from pathlib import Path
 
-from . import brain, claude, config
+from . import brain, claude, config, freedom, models
 from .util import atomic_write, git
 
 SIMPLE = {"type": "object", "properties": {"ok": {"type": "boolean"}}, "required": ["ok"],
@@ -95,3 +95,16 @@ def setup(cfg, ask=input, say=print):
         lines += [f"[models.{role}]", f'id = "{model}"']
     atomic_write(cfg.state / "local.toml", "\n".join(lines) + "\n")
     return ids, consent
+
+
+def ensure(cfg, role, say=print):
+    """First use of a project in the app: check the models now instead of asking for `gm setup`.
+    Workers are allowed only if the owner already said so: earlier for this project, or full access."""
+    if cfg["models"][role].get("id") or not models.calls_enabled():
+        return cfg
+    say("First time in this project: checking your models (about a minute, only once)…")
+    agreed = cfg["pool"]["allow_model_credentials"] or freedom.on()
+    setup(cfg, say=say, ask=lambda q: "y" if agreed and q.startswith("Allow model workers") else "n")
+    fresh = config.load(cfg.repo, cfg.path)
+    fresh.state_dir = cfg.state_dir
+    return fresh

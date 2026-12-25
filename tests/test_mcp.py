@@ -47,3 +47,16 @@ def test_full_access_is_off_until_switched_on_and_only_for_lead_and_workers(tmp_
     assert cli.main(["access", "full"]) == 0
     assert "bypassPermissions" in ask(True) and "--tools" not in seen[-1]
     assert "bypassPermissions" not in ask(False) and "--tools" in seen[-1]  # side jobs stay narrow
+
+
+def test_a_new_project_sets_its_models_up_by_itself(tmp_path, monkeypatch):
+    from gm import config, freedom, setup
+    monkeypatch.setattr(setup.models, "calls_enabled", lambda: True)
+    monkeypatch.setattr(setup, "probe", lambda cfg, model: claude.Result(ok=True, served=model))
+    said = []
+    cfg = setup.ensure(config.load(tmp_path), "lead", said.append)
+    assert cfg["models"]["lead"]["id"] and not cfg["pool"]["allow_model_credentials"]
+    assert any("First time" in s for s in said)
+    (tmp_path / ".gm" / "local.toml").unlink()
+    freedom.switch(True)
+    assert setup.ensure(config.load(tmp_path), "lead", said.append)["pool"]["allow_model_credentials"]
