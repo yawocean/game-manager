@@ -5,3 +5,8 @@
 .picklist button{display:flex;align-items:center;gap:9px;text-align:left;flex:none}
 .picklist .grow{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .picker [aria-pressed="true"]{background:rgba(255,255,255,.16)}
+/* the start of a session: one box in the middle, with where to work right under it */
+#main.fresh #log{display:none}
+.greet{margin:auto auto 22px;font-size:30px;font-weight:600;letter-spacing:-.6px;text-align:center;flex:none}
+#main.fresh .statusbar{margin-bottom:auto}
+#main.fresh #scroll{display:none}

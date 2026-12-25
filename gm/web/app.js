@@ -121,15 +121,23 @@ async function refresh() {
   if (S.view === 'session' && $('#main h1')) $('#main h1').textContent = current()?.title || 'New session';
   renderSidebar(); updateStatusbar(); syncPane();
 }
+// a new session is a blank screen: pick the folder or repo and where it runs, then just type
 async function newSession(path = repo()) {
-  const v = await form('New project', [{name: 'where', label: 'Folder or repository', value: path, options: [...S.boot.repos.map(r => [r.path, r.name]), ['', 'Choose another folder or GitHub repo…']]},
-    {name: 'game', label: 'Which project? Each session is one project, with its own brain.', placeholder: 'e.g. Tundra Run, or Portfolio site', required: true}], 'Create');
-  if (!v?.game.trim()) return false;
-  if (!v.where) { if (!await addRepo()) return false; path = repo(); } else path = S.repo = v.where;
-  const {id} = await act('new_session', {repo: path, game: v.game}); await refresh(); go('session', id); $('#prompt')?.focus(); return true;
+  S.repo = path; go('session', null); $('#prompt')?.focus(); return true;
+}
+// made on the first message, named after it: each session is its own project with its own brain
+async function ensureSession(text = '') {
+  if (S.session) return true;
+  const path = repo(), words = text.startsWith('/') ? '' : text.replace(/[^\p{L}\p{N} ]+/gu, ' ').trim().split(/\s+/).slice(0, 4).join(' ').slice(0, 36);
+  let made;
+  for (let n = 1; !made; n++) {
+    try { made = await act('new_session', /[a-z0-9]/i.test(words) ? {repo: path, game: n > 1 ? `${words} ${n}` : words} : {repo: path}); }
+    catch (e) { if (n > 9 || !/already has a session/.test(e.message)) throw e; }
+  }
+  await refresh(); go('session', made.id); return true;
 }
 async function send(text) {
-  if (!S.session && !await newSession()) return false;
+  await ensureSession(text);
   await act(localStorage.getItem('yak.where') === 'cloud' ? 'cloud' : 'send', {session: S.session, text});
   poll(true); return true;
 }
@@ -137,10 +145,10 @@ async function addRepo() {
   const path = await pickProject();
   if (!path) return false;
   toast('Opening…');
-  S.repo = (await act('add_folder', {path})).path; await refresh(); go('session', S.boot.repos.find(r => r.path === S.repo)?.sessions[0]?.id || null); toast('Folder added');
+  S.repo = (await act('add_folder', {path})).path; await refresh(); go('session', null); toast('Folder added');
   return true;
 }
-async function setting(change) { if (!S.session && !await newSession()) return; await act('settings', {session: S.session, ...change}); await refresh(); }
+async function setting(change) { await ensureSession(); await act('settings', {session: S.session, ...change}); await refresh(); }
 async function sideChat(s, agent) { const {id} = await act('side_chat', {session: s.id, agent}); await refresh(); go('session', id); }
 function sessionMenu(anchor, s) {
   menu(anchor, [
@@ -224,6 +232,7 @@ function header(title) {
     paneBtn('terminal', 'term', 'Terminal'), paneBtn('brain', 'brain', 'Second brain'), paneBtn('proof', 'proof', 'Proof'));
 }
 function renderMain() {
+  $('#main').classList.remove('fresh');
   const views = {code: body => codeView(body), floor: body => floorView(body), loops: body => loopsView(body), dashboard: body => dashboardView(body), session: sessionView, search: searchView, scheduled: scheduledView, library: libraryView, plugins: pluginsView, status: statusView, shortcuts: shortcutsView};
   const titles = {code: 'Scripts', floor: 'Floor', loops: 'Loops', dashboard: 'Dashboard', session: current()?.title || 'New session', search: 'Search', scheduled: 'Scheduled tasks', library: 'Your library', plugins: 'Plugins & skills', status: 'Usage, jobs & failures', shortcuts: 'Keyboard shortcuts'};
   const body = h('div', {class: 'col'});
@@ -263,6 +272,8 @@ function sessionView(body) {
   const composer = h('div', {class: 'composer glass'}, area, h('div', {class: 'row'},
     ibtn('clip', 'Attach files', () => $('#upload').click()), slash, h('span', {class: 'spacer'}),
     stop, ibtn('send', 'Send', submit, 'round primary')));
+  $('#main').classList.toggle('fresh', !S.session);
+  if (!S.session) $('#main').append(h('h2', {class: 'greet'}, 'What are we building?'));
   $('#main').append(composer, h('div', {class: 'statusbar', id: 'statusbar'}));
   Perch.sit(composer);
   if (area.value) area.oninput();
@@ -281,7 +292,7 @@ function updateStatusbar() {
   bar.dataset.sig = sig;
   bar.replaceChildren(
     btn([icon('repo'), repoName()], e => menu(e.currentTarget, ['Repository',
-      ...S.boot.repos.map(r => ({label: r.name, tick: r.path === repo(), run: () => { if (r.path === repo()) return; S.repo = r.path; go('session', r.sessions[0]?.id || null); }})),
+      ...S.boot.repos.map(r => ({label: r.name, tick: r.path === repo(), run: () => { if (r.path === repo()) return; S.repo = r.path; go('session', S.session ? r.sessions[0]?.id || null : null); }})),
       '-', {label: 'Open folder or repository…', icon: 'plus', run: safe(addRepo)}])),
     (() => {
       const cloud = localStorage.getItem('yak.where') === 'cloud';

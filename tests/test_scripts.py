@@ -89,3 +89,25 @@ def test_picker_browses_folders_and_opens_one(app, tmp_path):
         assert str(tmp_path / "other") in app.store.repos()
         browser.close()
     server.shutdown()
+
+
+def test_new_session_is_a_screen_and_typing_starts_it(app, monkeypatch):
+    sync = pytest.importorskip("playwright.sync_api")
+    sent, real = [], app.act
+    monkeypatch.setattr(app, "act", lambda n, a: sent.append(a["text"]) or {} if n == "send" else real(n, a))
+    server = ThreadingHTTPServer(("127.0.0.1", 0), ui.handler(app))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    with sync.sync_playwright() as p:
+        browser = p.chromium.launch(executable_path=os.environ.get("GM_CHROMIUM") or None)
+        page = browser.new_page()
+        page.goto(f"http://127.0.0.1:{server.server_port}/?t={app.token}")
+        for _ in range(2):  # the same first words twice still make two projects
+            page.get_by_role("button", name="New", exact=True).click()
+            page.locator(".greet").wait_for()
+            page.fill("#prompt", "Fix the login page please now")
+            page.press("#prompt", "Enter")
+            page.locator(".greet").wait_for(state="detached")
+        assert sent == ["Fix the login page please now"] * 2
+        assert sorted(r.meta["game"] for r in app.store.runners.values()) == ["fix-the-login-page", "fix-the-login-page-2"]
+        browser.close()
+    server.shutdown()
