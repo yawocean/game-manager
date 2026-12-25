@@ -5,7 +5,7 @@ process group, but runs as the same user and can reach the host filesystem and n
 import json, os, shutil, subprocess, sys, time
 from pathlib import Path
 
-from . import models, worktrees
+from . import improve, models, worktrees
 from .config import TOOL_ROOT
 from .util import atomic_write, export_tree, file_digest, git, under, write_json
 
@@ -20,7 +20,8 @@ class Guest:
         export_tree(cfg.repo, base, self.src)
         self.artifacts.mkdir()
         (self.root / "home").mkdir()
-        write_json(self.root / "brief.json", task.__dict__)
+        write_json(self.root / "brief.json",
+                   {**task.__dict__, "known_pitfalls": improve.pitfalls(cfg.repo)})
 
     def env(self):
         keep = {k: os.environ[k] for k in ("PATH", "LANG", "GM_MODEL_CALLS") if k in os.environ}
@@ -104,6 +105,7 @@ def dispatch(cfg, sched, job, tasks, base, say=print, poll=0.1):
     """Run independent tasks in parallel; a task starts once its deps have imported.
     A dependent task sees the same pinned base plus its deps' artifacts."""
     results, running, pending = {}, {}, {t.id: t for t in tasks}
+    began = {}
     while pending or running:
         for tid, t in list(pending.items()):
             failed = [d for d in t.deps if results.get(d, {}).get("ok") is False]
@@ -125,6 +127,7 @@ def dispatch(cfg, sched, job, tasks, base, say=print, poll=0.1):
             if state != "granted":
                 continue
             del pending[tid]
+            began[tid] = time.monotonic()
             try:
                 guest = Guest(cfg, job, t, base)
                 for d in t.deps:
@@ -179,6 +182,9 @@ def dispatch(cfg, sched, job, tasks, base, say=print, poll=0.1):
             say(f"  done  {jid} ok={results[tid]['ok']} {results[tid].get('error', '')}")
         sched.tick()
         time.sleep(poll)
+    for tid, r in results.items():
+        if tid in began and r.get("error") != "stopped":  # an owner stop is not a failure
+            improve.observe(cfg, "task", tid, time.monotonic() - began[tid], r["ok"], r.get("error", ""))
     return results
 
 

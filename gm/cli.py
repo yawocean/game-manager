@@ -1,6 +1,6 @@
 import argparse, json, os, sys, time
 
-from . import checks, config, contracts, engine, evidence, merge, models, pool, review, scheduler, worktrees
+from . import checks, config, contracts, engine, evidence, improve, merge, models, pool, review, scheduler, worktrees
 from .util import read_json
 
 
@@ -38,6 +38,11 @@ def main(argv=None):
     cmd("stop", "stop one branch", a("branch"))
     cmd("takeover", "hold a branch for the owner", a("branch"), a("--release", action="store_true"))
     cmd("digest", "shipped / prevented / rules / exceptions")
+    cmd("improve", "open failures, fix status, step timings")
+    cmd("resolve", "close an incident with proof", a("id"), a("how", choices=["lint", "regression", "refactor", "recipe"]),
+        a("--test"), a("--before"), a("--rule"), a("--recipe"))
+    cmd("defer", "hand an incident to the owner", a("id"), a("--why", required=True))
+    cmd("hook", "Claude Code hook entry", a("which", choices=["failure", "stop"]))
     cmd("demo", "run the acceptance demo in a fresh sandbox", a("dir"))
     args = ap.parse_args(argv)
 
@@ -45,6 +50,15 @@ def main(argv=None):
         from . import demo
         return demo.main(args.dir, args.config)
     cfg = config.load(args.repo, args.config)
+
+    if args.cmd == "hook":
+        try:
+            code, message = improve.hook(cfg, args.which, json.load(sys.stdin))
+        except Exception as e:  # a broken hook must not wedge the session
+            code, message = 0, f"gm hook error: {e}"
+        if message:
+            print(message, file=sys.stderr)
+        return code
 
     if args.cmd == "plan":
         show([t.__dict__ for t in contracts.load_plan(read_json(args.file))])
@@ -112,6 +126,13 @@ def main(argv=None):
         show(scheduler.from_config(cfg).stop(args.branch))
     elif args.cmd == "takeover":
         scheduler.from_config(cfg).takeover(args.branch, args.release)
+    elif args.cmd == "improve":
+        show(improve.report(cfg))
+    elif args.cmd == "resolve":
+        show(improve.resolve(cfg, args.id, args.how, test=args.test, before=args.before,
+                             rule=args.rule, recipe=args.recipe))
+    elif args.cmd == "defer":
+        improve.defer(cfg, args.id, args.why)
     elif args.cmd == "digest":
         show(merge.digest_report(cfg))
     return 0

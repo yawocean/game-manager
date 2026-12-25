@@ -165,7 +165,12 @@ def cached_run(cfg, name, commit="HEAD", dry_run=False, out=None):
             return {**hit, "cache_hit": True, "dir": str(dest)}
         if dest.exists() and not out:
             shutil.rmtree(dest)  # our own stale cache entry
-        return {**execute(cfg, tree, name, dest), "cache_hit": False, "dir": str(dest)}
+        from . import evidence, improve
+        t0 = time.time()
+        rec = execute(cfg, tree, name, dest)
+        improve.observe(cfg, "run", name, time.time() - t0, rec["verdict"] == checks.PASS,
+                        evidence.failure_text(rec))
+        return {**rec, "cache_hit": False, "dir": str(dest)}
 
 
 def accept(cfg, name, record):

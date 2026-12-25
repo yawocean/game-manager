@@ -1,0 +1,12 @@
+{
+  "hooks": {
+    "PostToolUseFailure": [
+      {"matcher": "Bash|Skill", "hooks": [{"type": "command", "timeout": 30,
+        "command": "cd \"$CLAUDE_PROJECT_DIR\" && python3 -m gm hook failure"}]}
+    ],
+    "Stop": [
+      {"hooks": [{"type": "command", "timeout": 30,
+        "command": "cd \"$CLAUDE_PROJECT_DIR\" && python3 -m gm hook stop"}]}
+    ]
+  }
+}

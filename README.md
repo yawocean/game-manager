@@ -72,9 +72,27 @@ earlier proof stale.
 ## Self-improvement
 
 `gm/incidents.py`: `log()` deduplicates failures and names the narrowest fix type.
-`propose_rule()` writes a declarative lint to `rules/` only after it fails a bad fixture and
-passes a good one and your known-good assets. New rules are report-only until **you** add them to
-`policy.required_checks`. These are Python calls, not yet CLI commands.
+Key steps (task, run, proof, integrate) record their time and any failure automatically. In
+Claude Code, `.claude/settings.json` also records failed Blender/pytest/pip commands and skills,
+and stops the Lead once from finishing while a failure is unhandled.
+
+| command | does |
+|---|---|
+| `improve` | open failures, resolved, deferred, fixes that did not hold, step timings |
+| `resolve ID lint\|regression\|refactor\|recipe` | close with proof |
+| `defer ID --why` | hand to the owner |
+
+A regression fix needs a test that fails without it and passes with it. A fix that removes test
+or rule lines, or changes policy or limits, is refused. A recurrence reopens the incident. A step
+taking over twice its usual time is recorded as an incident too. Solved mistakes are listed in
+`improvements.jsonl` and added to every worker brief.
+
+`incidents.propose_rule()` writes a declarative lint to `rules/` only after it fails a bad fixture
+and passes a good one and your known-good assets. New rules are report-only until **you** add them
+to `policy.required_checks`.
+
+Limits: the stop hook blocks only once per stop, so it is a strong prompt and not a lock. No tool
+can guarantee a mistake never recurs; this makes recurrence visible and guarded.
 
 ## NOT enforced or NOT built (read before trusting)
 
@@ -91,7 +109,8 @@ Built and tested on a 4-CPU Linux container with no KVM, no GPU, no Docker daemo
 - **No token/cost ledger or model budget cap.**
 - **No cursor or live preview UI.** Workers can log real operations to `events.jsonl`.
 - **No side-by-side review view** for animation feel or design choices; the Lead has to show them.
-- **No flake/false-positive/runtime metrics**, and the workflow engineer's loop is not automated.
+- **No flake, false-positive or model-call metrics** (only step timings and failures). Writing the
+  fix is the agent's job; `gm` checks the proof.
 - **Model escalation** (reason, sample, budget) is not implemented.
 - **No notifications.** Exceptions and digest are pulled with `gm digest` (the Lead does this).
 - **No hosted merge queue or branch protection.** Admission is a local lock, a target check and a

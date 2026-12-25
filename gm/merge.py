@@ -43,6 +43,8 @@ def integrate(cfg, job, branches, target="main"):
             git(wt, "merge", "--no-ff", "--no-edit", "-q", b)
         except RuntimeError as e:
             git(wt, "merge", "--abort", check=False)
+            from . import improve
+            improve.capture(cfg, "integrate", job, f"conflict merging: {e}")
             raise RuntimeError(f"conflict merging {b}: {e}") from None
     return {"target": target, "target_sha": target_sha, "branch": branch,
             "candidate": git(wt, "rev-parse", "HEAD")}

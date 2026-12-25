@@ -54,7 +54,7 @@ model_command = ["claude", "-p", "{brief}", "--model", "{model_id}", "--effort",
 version = 1
 mode = "report-only"    # report-only | auto
 auto_merge_paths = ["assets/", "recipes/"]   # low-risk scope eligible for auto
-protected_paths = ["gm.toml", "gm/", "rules/", "game/manifest.json", ".claude/", ".github/"]
+protected_paths = ["gm.toml", "gm/", "rules/", "tests/", "improvements.jsonl", "game/manifest.json", ".claude/", ".github/"]
 required_checks = ["names", "collections", "origin", "tri_budget", "materials", "finite",
                    "manifest_objects", "roundtrip", "bone_ids", "animation"]
 

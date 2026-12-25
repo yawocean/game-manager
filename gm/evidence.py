@@ -2,10 +2,10 @@
 
 The HMAC key lives in .gm/. It detects edits and copy-paste from another run; it does not
 stop a process running as the same user from reading the key."""
-import hashlib, hmac, os, secrets, tempfile
+import hashlib, hmac, os, secrets, tempfile, time
 from pathlib import Path
 
-from . import checks, engine
+from . import checks, engine, improve
 from .util import canonical, digest, export_tree, file_digest, git, read_json, write_json
 
 
@@ -30,7 +30,10 @@ def produce(cfg, task_id, recipe, base, candidate):
     with tempfile.TemporaryDirectory() as tmp:
         tree = Path(tmp) / "src"
         export_tree(cfg.repo, candidate, tree)
+        t0 = time.time()
         record = engine.execute(cfg, tree, recipe, out)
+    improve.observe(cfg, "proof", recipe, time.time() - t0, record["verdict"] == checks.PASS,
+                    failure_text(record))
     packet = {"task": task_id, "base": base, "candidate": candidate,
               "changed_paths": git(cfg.repo, "diff", "--name-only", "--no-renames",
                                    base, candidate).splitlines(),
@@ -40,6 +43,13 @@ def produce(cfg, task_id, recipe, base, candidate):
     write_json(out / "packet.json", packet)
     (out / "summary.md").write_text(summary(packet))
     return out
+
+
+def failure_text(record):
+    if record.get("error"):
+        return record["error"]
+    bad = sorted(r["id"] for r in record.get("results", []) if r["required"] and r["status"] != checks.PASS)
+    return f"{record['verdict']}: checks {bad}"
 
 
 def problems(cfg, directory, candidate):

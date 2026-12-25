@@ -25,7 +25,10 @@ def log(cfg, *, requirement, reproduction, root_cause, kind, retry_cost, fingerp
         i = items.setdefault(key, {
             "id": key, "requirement": requirement, "reproduction": reproduction,
             "root_cause": root_cause, "kind": kind, "suggested": FIXES[kind],
-            "count": 0, "retry_cost": [], "first": time.time()})
+            "count": 0, "retry_cost": [], "first": time.time(), "status": "open"})
+        if i.get("status") == "resolved":
+            i["escaped"] = i.get("escaped", 0) + 1  # the fix did not hold
+        i["status"] = "open"
         i["count"] += 1
         i["retry_cost"].append(retry_cost)
         write_json(path, items)
