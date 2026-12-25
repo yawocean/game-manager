@@ -88,6 +88,26 @@ NEEDS_SCREEN = re.compile(r"(?i)^(?:yak[, ]+)?(?:(?:can|could) you )?(click|doub
                           r"scroll|fill|drag|switch to|look at|what(?:'s| is) on)\b")
 
 
+def quiet_click(x, y, automation=None):
+    """Press what is at (x, y) through Windows UI Automation: no pointer is involved at all.
+    False when the thing there offers no such action, and the caller clicks it the ordinary way."""
+    try:
+        if automation is None:
+            import uiautomation as automation
+        with automation.UIAutomationInitializerInThread():
+            control = automation.ControlFromPoint(int(x), int(y))
+            if control.ControlTypeName in ("EditControl", "DocumentControl"):
+                return bool(control.SetFocus())  # ready to be typed into
+            for getter, act in (("GetInvokePattern", "Invoke"), ("GetTogglePattern", "Toggle"),
+                                ("GetSelectionItemPattern", "Select"), ("GetExpandCollapsePattern", "Expand")):
+                pattern = getattr(control, getter, lambda: None)()
+                if pattern:
+                    return getattr(pattern, act)() is not False
+    except Exception:  # not installed, or the app answers badly: click normally
+        pass
+    return False
+
+
 class Desktop:
     """Direct Windows input: no animation and no built-in delays."""
 
@@ -132,6 +152,8 @@ class Desktop:
 
     def click(self, x, y, button="left", double=False):
         from ctypes import wintypes
+        if button == "left" and not double and quiet_click(x, y):
+            return
         down, up = (8, 16) if button == "right" else (2, 4)
         mine = wintypes.POINT()
         self.user32.GetCursorPos(self.ctypes.byref(mine))

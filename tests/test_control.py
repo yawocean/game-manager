@@ -117,3 +117,20 @@ def test_yak_points_with_its_own_cursor():
     assert flight.at(11.0) == (100, 50)
     image, tip = cursors.picture("Reef · working", cursors.YAK, 1.0)
     assert image.mode == "RGBa" and 0 < tip < image.width
+
+
+def test_buttons_are_pressed_without_the_pointer():
+    import contextlib
+    pressed = []
+
+    def screen(kind, **patterns):
+        control_ = type("C", (), {"ControlTypeName": kind, "SetFocus": lambda self: pressed.append("focus") or True})()
+        for name, value in patterns.items():
+            setattr(control_, name, lambda v=value: v)
+        return type("A", (), {"UIAutomationInitializerInThread": lambda self: contextlib.nullcontext(),
+                              "ControlFromPoint": lambda self, x, y: control_})()
+    button = type("P", (), {"Invoke": lambda self: pressed.append("invoke")})()
+    assert control.quiet_click(1, 2, screen("ButtonControl", GetInvokePattern=button))
+    assert control.quiet_click(1, 2, screen("EditControl"))
+    assert not control.quiet_click(1, 2, screen("PaneControl"))  # nothing to press: ordinary click
+    assert pressed == ["invoke", "focus"]

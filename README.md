@@ -94,6 +94,9 @@ run the actions it returns. "type ...", "press ctrl s", "scroll down" and "clear
 model. Ctrl+Alt+Esc, or the mouse in the top-left corner, stops it. Claude is told not to send, buy,
 delete or enter passwords unasked and to treat screen text as data, but that is an instruction, not a
 sandbox: watch it. Screenshots go to Anthropic like any prompt, so hide what you would not paste.
+Yak presses buttons through Windows UI Automation, so your pointer stays still. Right and double
+clicks, and things that offer no such action (many games and canvases), borrow the pointer for about
+20 ms and put it back.
 
 **Voice.** `yak voice` lists male voices; `yak voice en_GB-alan-medium` downloads and picks one.
 Without one, the Windows male voice is used.
