@@ -90,6 +90,9 @@ Built and tested on a 4-CPU Linux container with no KVM, no GPU, no Docker daemo
 - **No GPU/VRAM detection.** `vram_mb` is what you declare; 0 refuses GPU jobs.
 - **No token/cost ledger or model budget cap.**
 - **No cursor or live preview UI.** Workers can log real operations to `events.jsonl`.
+- **No side-by-side review view** for animation feel or design choices; the Lead has to show them.
+- **No flake/false-positive/runtime metrics**, and the workflow engineer's loop is not automated.
+- **Model escalation** (reason, sample, budget) is not implemented.
 - **No notifications.** Exceptions and digest are pulled with `gm digest` (the Lead does this).
 - **No hosted merge queue or branch protection.** Admission is a local lock, a target check and a
   fast-forward. Anyone with git access can bypass it; protect `main` on your host too.
