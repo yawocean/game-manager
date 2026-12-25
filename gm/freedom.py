@@ -13,6 +13,11 @@ def on():
     return read_json(appstate.home() / "access.json", {}).get("full", False) is True
 
 
+def workers():
+    """Workers are allowed unless the owner has switched to limited access."""
+    return read_json(appstate.home() / "access.json", {}).get("full") is not False
+
+
 def switch(value):
     appstate.home().mkdir(parents=True, exist_ok=True)
     write_json(appstate.home() / "access.json", {"full": bool(value)})

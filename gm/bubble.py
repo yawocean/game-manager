@@ -8,9 +8,7 @@ FONTS = {False: ("SegUIVar.ttf", "segoeui.ttf", "DejaVuSans.ttf"), True: ("segui
 @functools.cache
 def font(size, bold=False):
     from PIL import ImageFont
-    from . import appstate
-    own = appstate.home() / "fonts" / ("sfmono-bold.otf" if bold else "sfmono.otf")
-    for name in (str(own), *FONTS[bold]):
+    for name in FONTS[bold]:
         try:
             return ImageFont.truetype(name, size)
         except OSError:

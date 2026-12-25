@@ -72,3 +72,23 @@ def test_full_access_commits_and_merges_without_asking(tmp_path):
     cand = {"target_sha": start, "candidate": git(repo, "rev-parse", "HEAD")}
     git(repo, "checkout", "-q", "main")
     assert h.offer(cand, True) == "merged" and (repo / "x.lua").read_text() == "new"
+
+
+def test_workers_stay_allowed_and_only_one_yak_runs():
+    from types import SimpleNamespace
+    from gm import freedom, single
+    assert freedom.workers() and not freedom.on()
+    freedom.switch(False)
+    assert not freedom.workers()
+    taken = set()
+
+    class Kernel:
+        def CreateMutexW(self, _, __, name):
+            self.again = name in taken
+            taken.add(name)
+            return 1
+
+        def GetLastError(self):
+            return 183 if self.again else 0
+    k = Kernel()
+    assert single.claim("app", k) and not single.claim("app", k)

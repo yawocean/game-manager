@@ -3,7 +3,7 @@ import subprocess, sys, threading
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
-from . import osproc, ui
+from . import osproc, single, ui
 from .config import TOOL_ROOT
 
 
@@ -51,6 +51,9 @@ def serve(repo, talk=False):
         import webview
     except ImportError:
         raise RuntimeError("the app window needs: pip install -r requirements.txt (pywebview is missing)")
+    if not single.claim("app"):
+        single.show_running()
+        return 0
     app = ui.App(repo)
     server = ThreadingHTTPServer(("127.0.0.1", 0), ui.handler(app))  # private, this window only
     app.browser.blocked_port = server.server_port

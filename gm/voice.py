@@ -5,7 +5,7 @@ everything else goes to one Claude process kept warm, spoken sentence by sentenc
 Audio is never sent anywhere. Voice never approves a plan or a merge."""
 import json, os, queue, re, subprocess, threading, time
 
-from . import appstate, claude, config, control, osproc, speech
+from . import appstate, claude, config, control, osproc, single, speech
 from .util import read_json, write_json
 
 DEFAULT_KEYS = {"talk": "ctrl+alt+space", "stop": "ctrl+alt+esc"}
@@ -299,6 +299,8 @@ def start(app):
     """Returns the overlay to run on the main thread."""
     if not osproc.WINDOWS:
         raise RuntimeError("voice and the overlay are Windows-only for now")
+    if not single.claim("overlay"):
+        raise RuntimeError("Yak is already on your screen")
     from .overlay import Overlay
     import ctypes
     ctypes.windll.user32.SetProcessDPIAware()  # screenshot pixels and click pixels must agree

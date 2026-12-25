@@ -250,6 +250,7 @@ function sessionView(body) {
   const submit = async () => {
     const text = area.value.trim(); if (!text) return;
     set(''); closeMenu();
+    if (text === '/details') { localStorage.setItem('yak.details', localStorage.getItem('yak.details') === 'on' ? 'off' : 'on'); renderMain(); return; }
     if (await safe(send)(text)) return;
     S.drafts[id] = text;  // not sent: give the words back
     if (area.isConnected) set(text); else if ($('#prompt') && !$('#prompt').value) { $('#prompt').value = text; $('#prompt').oninput(); }
@@ -258,7 +259,7 @@ function sessionView(body) {
   area.oninput = () => { S.drafts[id] = area.value; if (area.value !== '/') closeMenu(); area.style.height = 'auto'; area.style.height = area.scrollHeight + 'px'; };
   // keeps what is already typed or attached as the command's argument
   const insert = text => { const rest = area.value === '/' ? '' : area.value; set(rest ? text.trimEnd() + ' ' + rest : text); area.focus(); };
-  const commands = [['/ingest ', 'Add a file to the second brain'], ['/keep ', 'Save the last answer to the brain'], ['/lint', 'Check the wiki'],
+  const commands = [['/details', 'Show or hide the working details'], ['/ingest ', 'Add a file to the second brain'], ['/keep ', 'Save the last answer to the brain'], ['/lint', 'Check the wiki'],
     ['/improve', 'Fix open failures'], ['/fails', 'Failures and timings'], ['/usage', 'Tokens per role'], ['/status', 'Workers'], ['/digest', 'Shipped and prevented'], ['/new', 'Fresh Lead memory']];
   const commandMenu = safe(async (anchor, takeFocus) => {
     const {skills} = await get('/api/skills', {repo: repo()});
@@ -281,6 +282,27 @@ function sessionView(body) {
   updateStatusbar(); poll(true);
 }
 
+// Yak talks; the working noise (tool calls, plans, dumps) stays hidden until /details
+function plain(text) {
+  if (/^(  |committed your|running your pass|proving the|proof |\/|wiki lint: clean)/.test(text)) return '';
+  if (/^(error|failed|cannot integrate|blocked by pass gates|not merged|could not merge|refused)/.test(text))
+    return 'That did not go through, so nothing changed in your project. Type /details if you want to see why.';
+  if (/usage limit/.test(text)) return 'You have hit your subscription limit for now.';
+  return text.replace(/\nChanged: .*/s, '');
+}
+// enough markdown to read well, built as elements (never as HTML). Code is folded away.
+function rich(text) {
+  const inline = line => line.split(/(\*\*[^*]+\*\*|`[^`]+`)/).map(p => p.startsWith('**') && p.length > 4 ? h('b', {}, p.slice(2, -2)) : p.startsWith('`') && p.length > 2 ? h('code', {}, p.slice(1, -1)) : p);
+  return text.split(/```/).flatMap((part, i) => {
+    if (i % 2) return [h('details', {}, h('summary', {}, 'Show code'), h('pre', {}, part.replace(/^\w*\n/, '')))];
+    return part.replace(/^\n+|\n+$/g, '').split('\n').map(line => {
+      const head = line.match(/^#{1,4} (.*)/), item = line.match(/^\s*(?:[-*]|(\d+\.)) (.*)/);
+      if (head) return h('div', {class: 'mdh'}, ...inline(head[1]));
+      if (item) return h('div', {class: 'mdli'}, h('span', {}, item[1] || '•'), h('span', {}, ...inline(item[2])));
+      return h('div', {class: line ? 'mdp' : 'mdgap'}, ...inline(line));
+    });
+  });
+}
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 // the Lead's model is per session; every other role's model and effort is per project
 function modelMenu(anchor, leadId) {
@@ -348,7 +370,11 @@ function addEvent(log, ev) {
     card.append(h('div', {class: 'row'}, btn('Yes', () => answer('y'), {class: 'primary'}), btn('No', () => answer('n'))));
     log.querySelectorAll('.card.ask .row').forEach(r => r.remove());
     log.append(card);
-  } else log.append(h('div', {class: 'msg' + (ev.text.startsWith('  ·') ? ' tool' : '')}, ev.text));
+  } else {
+    const full = localStorage.getItem('yak.details') === 'on';
+    const said = full ? ev.text : plain(ev.text);
+    if (said) log.append(h('div', {class: 'msg' + (ev.text.startsWith('  ') ? ' tool' : '')}, ...rich(said)));
+  }
 }
 let polling = false;
 async function poll(now) {

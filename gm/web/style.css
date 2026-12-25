@@ -8,7 +8,7 @@
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 [hidden]{display:none!important}
 html,body{margin:0;height:100%;overflow:hidden}
-body{font:13px/1.45 "Yak SF Mono","SF Mono",SFMono-Regular,ui-monospace,"Cascadia Code","Cascadia Mono",Consolas,monospace;color:var(--text);background:#101115;-webkit-font-smoothing:antialiased}
+body{font:14px/1.55 "Segoe UI Variable Text","Segoe UI",system-ui,-apple-system,sans-serif;color:var(--text);background:#101115;-webkit-font-smoothing:antialiased}
 svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex:none}
 
 /* sunset behind the glass: eight soft, lopsided fields of colour. Each one slides sideways, rises, swells and
@@ -207,3 +207,9 @@ img.shot{max-width:100%;border-radius:12px;margin:8px 12px;align-self:center}
   #app:not(.has-pane) #pane{display:none}
 }
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+.msg .mdh{font-weight:600;font-size:15px;margin:10px 0 4px}
+.msg .mdli{display:flex;gap:8px;margin:3px 0 3px 4px}
+.msg .mdp{margin:2px 0}
+.msg .mdgap{height:8px}
+.msg code{font:12.5px "Cascadia Code",Consolas,monospace;background:rgba(255,255,255,.1);border-radius:5px;padding:1px 5px}
+.msg details summary{cursor:pointer;color:var(--faint);margin:6px 0}

@@ -61,6 +61,8 @@ class Runner:
         self.harness.cfg = config.load(self.meta["repo"])  # `gm setup` may have run since
         lead = self.harness.cfg["models"]["lead"]
         lead.update({k: v for k, v in self.meta.get("lead", {}).items() if v})
+        if freedom.workers():  # in Yak the owner's workers are always allowed, unless set to limited
+            self.harness.cfg.data["pool"]["allow_model_credentials"] = True
         self.harness.auto = self.meta.get("auto", False) or freedom.on()
         self.harness.game = self.meta.get("game", "")
         return self.harness
