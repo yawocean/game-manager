@@ -1,0 +1,64 @@
+import os, threading
+from http.server import ThreadingHTTPServer
+
+import pytest
+
+from gm import scripts, ui
+
+
+@pytest.fixture
+def app(tmp_path, monkeypatch):
+    monkeypatch.setenv("GM_HOME", str(tmp_path / "home"))
+    first = tmp_path / "site"
+    first.mkdir()
+    (first / "build.py").write_text("print('mine')\n")
+    app = ui.App(None)
+    app.act("add_folder", {"path": str(first)})
+    return app
+
+
+def test_any_folder_can_be_added_and_scripts_reviewed(app):
+    repo = app.store.repo()
+    one = lambda: next(f for f in scripts.listing(repo)["files"] if f["path"] == "build.py")
+    assert one()["state"] == "new"
+    app.act("code_approve", {"path": "build.py"})
+    assert one()["state"] == "approved"
+    open(os.path.join(repo, "build.py"), "a").write("print(2)\n")
+    assert one()["state"] == "changed since approval"
+    kept = app.act("code_kill", {"path": "build.py"})["trash"]
+    assert open(kept).read().startswith("print('mine')") and not os.path.exists(os.path.join(repo, "build.py"))
+
+
+@pytest.mark.parametrize("path", ["gm.toml", "../x.py", "tests/a.py", "gm/a.py", ".gm/a.py"])
+def test_engine_checks_and_outside_files_cannot_be_touched(app, path):
+    repo = app.store.repo()
+    target = os.path.join(repo, path)
+    os.makedirs(os.path.dirname(target), exist_ok=True)
+    if not os.path.exists(target):
+        open(target, "w").write("x")
+    with pytest.raises(ValueError):
+        app.act("code_kill", {"path": path})
+    assert os.path.exists(target)
+
+
+def test_home_folder_is_refused(app):
+    with pytest.raises(ValueError):
+        app.act("add_folder", {"path": "~"})
+
+
+def test_code_tab_renders(app):
+    sync = pytest.importorskip("playwright.sync_api")
+    server = ThreadingHTTPServer(("127.0.0.1", 0), ui.handler(app))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    with sync.sync_playwright() as p:
+        browser = p.chromium.launch(executable_path=os.environ.get("GM_CHROMIUM") or None)
+        page = browser.new_page()
+        problems = []
+        page.on("pageerror", lambda e: problems.append(str(e)))
+        page.goto(f"http://127.0.0.1:{server.server_port}/?t={app.token}")
+        page.get_by_role("button", name="Scripts", exact=True).click()
+        page.get_by_role("button", name="build.py").click()
+        page.locator(".source", has_text="print('mine')").wait_for()
+        assert problems == []
+        browser.close()
+    server.shutdown()

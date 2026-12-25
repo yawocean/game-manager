@@ -4,7 +4,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from . import brain, claude, config, dashboard, floor, improve, loops, merge, scheduler, side, skills
+from . import brain, claude, config, dashboard, floor, improve, loops, merge, scheduler, scripts, side, skills
 from . import appstate
 from .appstate import Schedules, Store
 from .browser import Browser, normalize
@@ -147,6 +147,10 @@ class App:
             return {"recipes": sorted(p.stem for p in (c.repo / "recipes").glob("*.json")),
                     "rules": sorted(p.stem for p in (c.repo / "rules").glob("*.json")),
                     "lessons": improve.pitfalls(c.repo)}
+        if path == "/api/code":
+            return scripts.listing(repo())
+        if path == "/api/code_file":
+            return scripts.read(repo(), q.get("path", ""))
         if path == "/api/loops":
             return {"loops": loops.load(repo())}
         if path == "/api/dashboard":
@@ -163,6 +167,25 @@ class App:
     # ---- actions ------------------------------------------------------------------------
     def act(self, name, a):
         store = self.store
+        if name in ("code_approve", "code_kill", "code_changes", "loop_kill"):
+            repo_ = store.repo(a.get("repo"))
+            if name == "code_approve":
+                return {"path": scripts.approve(repo_, a["path"])}
+            if name == "code_kill":
+                return {"trash": scripts.remove(repo_, a["path"])}
+            if name == "loop_kill":
+                with brain.use(a.get("brain", "")):
+                    scripts.remove_loop(repo_, a["loop"])
+                return {}
+            text = scripts.ask(str(a["path"])[:300], str(a["note"]))
+            session = a.get("session") or self.act("new_session", {"repo": repo_})["id"]
+            self.act("send", {"session": session, "text": text})
+            return {"session": session}
+        if name == "add_folder":
+            return {"path": store.add_folder(str(a["path"]))}
+        if name == "cloud":
+            store.get(a["session"]).cloud(str(a["text"]))
+            return {}
         if name in ("loop_save", "loop_assign"):
             repo_ = store.repo(a.get("repo"))
             with brain.use(a.get("brain", "")):
@@ -303,7 +326,7 @@ def handler(app):
                 font = next(iter(sorted((appstate.home() / "fonts").glob("sfmono.*"))), None)
                 return self.reply(200, font.read_bytes(), "font/otf") if font else self.reply(204, b"", "font/otf")  # none added: not an error
             if url.path in ("/style.css", "/app.js", "/logo.svg", "/dashboard.js", "/dashboard.css",
-                            "/yak.js", "/yak.webp", "/yak.json", "/loops.js", "/loops.css",
+                            "/yak.js", "/yak.webp", "/yak.json", "/loops.js", "/loops.css", "/code.js", "/code.css",
                             "/floor.js", "/floor.css") and self.local():  # static, holds no secrets
                 f = WEB / url.path[1:]
                 return self.reply(200, f.read_bytes(), TYPES[f.suffix])

@@ -128,12 +128,12 @@ async function newSession(path = repo()) {
 }
 async function send(text) {
   if (!S.session && !await newSession()) return false;
-  await act('send', {session: S.session, text});
+  await act(localStorage.getItem('yak.where') === 'cloud' ? 'cloud' : 'send', {session: S.session, text});
   poll(true); return true;
 }
 async function addRepo() {
-  const v = await form('Add a repository', [{name: 'path', label: 'Folder (run `gm init` there first)', placeholder: '~/my-game', required: true}], 'Add');
-  if (v?.path) { S.repo = (await act('add_repo', v)).path; await refresh(); go('session', S.boot.repos.find(r => r.path === S.repo)?.sessions[0]?.id || null); toast('Repository added'); }
+  const v = await form('Add a project', [{name: 'path', label: 'Folder on this computer, or a GitHub address to clone', placeholder: '~/my-project or https://github.com/you/repo', required: true}], 'Add');
+  if (v?.path) { S.repo = (await act('add_folder', v)).path; await refresh(); go('session', S.boot.repos.find(r => r.path === S.repo)?.sessions[0]?.id || null); toast('Project added'); }
 }
 async function setting(change) { if (!S.session && !await newSession()) return; await act('settings', {session: S.session, ...change}); await refresh(); }
 async function sideChat(s, agent) { const {id} = await act('side_chat', {session: s.id, agent}); await refresh(); go('session', id); }
@@ -188,7 +188,7 @@ function renderSidebar(force) {
       h('span', {class: 'spacer'}),
       h('div', {class: 'seg'}, h('span', {class: 'thumb'}), ibtn('chat', 'Chat', () => setMode('chat')), ibtn('code', 'Code', () => setMode('code')))),
     h('nav', {class: 'nav'}, nav('New', 'plus', 'new'), nav('Search', 'search', 'search'), nav('Scheduled', 'clock', 'scheduled', b.schedules.length || 0),
-      nav('Dashboard', 'proof', 'dashboard'), nav('Floor', 'floor', 'floor'), nav('Loops', 'brain', 'loops'), nav('Your library', 'library', 'library'), nav('Plugins & skills', 'plug', 'plugins'),
+      nav('Dashboard', 'proof', 'dashboard'), nav('Floor', 'floor', 'floor'), nav('Loops', 'brain', 'loops'), nav('Scripts', 'term', 'code'), nav('Your library', 'library', 'library'), nav('Plugins & skills', 'plug', 'plugins'),
       btn([icon('more'), 'More', b.failures ? h('span', {class: 'badge hot'}, String(b.failures)) : null], e => menu(e.currentTarget, [
         {label: 'Usage, jobs & failures', icon: 'proof', hint: b.failures ? b.failures + ' open' : '', run: () => go('status')},
         {label: 'Fix open failures', disabled: !b.failures, run: () => { go('session'); return send('/improve'); }},
@@ -219,8 +219,8 @@ function header(title) {
     paneBtn('terminal', 'term', 'Terminal'), paneBtn('brain', 'brain', 'Second brain'), paneBtn('proof', 'proof', 'Proof'));
 }
 function renderMain() {
-  const views = {floor: body => floorView(body), loops: body => loopsView(body), dashboard: body => dashboardView(body), session: sessionView, search: searchView, scheduled: scheduledView, library: libraryView, plugins: pluginsView, status: statusView, shortcuts: shortcutsView};
-  const titles = {floor: 'Floor', loops: 'Loops', dashboard: 'Dashboard', session: current()?.title || 'New session', search: 'Search', scheduled: 'Scheduled tasks', library: 'Your library', plugins: 'Plugins & skills', status: 'Usage, jobs & failures', shortcuts: 'Keyboard shortcuts'};
+  const views = {code: body => codeView(body), floor: body => floorView(body), loops: body => loopsView(body), dashboard: body => dashboardView(body), session: sessionView, search: searchView, scheduled: scheduledView, library: libraryView, plugins: pluginsView, status: statusView, shortcuts: shortcutsView};
+  const titles = {code: 'Scripts', floor: 'Floor', loops: 'Loops', dashboard: 'Dashboard', session: current()?.title || 'New session', search: 'Search', scheduled: 'Scheduled tasks', library: 'Your library', plugins: 'Plugins & skills', status: 'Usage, jobs & failures', shortcuts: 'Keyboard shortcuts'};
   const body = h('div', {class: 'col'});
   syncPane();
   $('#main').replaceChildren(header(titles[S.view]), h('div', {class: 'scroll', id: 'scroll'}, body));
@@ -278,8 +278,13 @@ function updateStatusbar() {
     btn([icon('repo'), repoName()], e => menu(e.currentTarget, ['Repository',
       ...S.boot.repos.map(r => ({label: r.name, tick: r.path === repo(), run: () => { if (r.path === repo()) return; S.repo = r.path; go('session', r.sessions[0]?.id || null); }})),
       '-', {label: 'Add repository…', icon: 'plus', run: addRepo}])),
-    btn([icon('laptop'), 'Local'], e => menu(e.currentTarget, ['Where work runs', {label: 'Local (this computer)', icon: 'laptop', tick: true, run: () => {}},
-      {label: 'Cloud', icon: 'cloud', disabled: true, hint: 'not built'}, {label: 'Isolated VM', icon: 'cloud', disabled: true, hint: 'not built'}])),
+    (() => {
+      const cloud = localStorage.getItem('yak.where') === 'cloud';
+      const pick = where => () => { localStorage.setItem('yak.where', where); renderMain(); };
+      return btn([icon(cloud ? 'cloud' : 'laptop'), cloud ? 'Cloud' : 'Local'], e => menu(e.currentTarget, ['Where work runs',
+        {label: 'Local (this computer)', icon: 'laptop', tick: !cloud, run: pick('local')},
+        {label: 'Cloud (Claude Code on the web)', icon: 'cloud', tick: cloud, run: pick('cloud')}]));
+    })(),
     ibtn('branch', 'Branches', safe(async e => {
       const anchor = e.currentTarget, b = await get('/api/branches', {repo: repo()});
       menu(anchor, [`On ${b.current}${b.dirty ? ' (uncommitted changes)' : ''}\nProven work merges into ${b.target}`, '-',

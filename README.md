@@ -89,6 +89,17 @@ Click a card for its steps, drag cards and arrows, add branches. "Add a step" ta
 and sends them to the Lead, which plans a worker for it and waits for your approval as usual. A new
 brain starts with the workspace's own loop; other loops are the ones you or your agents add.
 
+## Any project, local or cloud
+
+"Add a project" takes a folder or a GitHub address (cloned under Yak's own data folder). Yak adds its
+files beside yours and commits only those. The bottom bar switches between Local and Cloud; Cloud
+runs `claude --cloud`, which works from the GitHub copy, so push first. Merging worker code through
+Yak still requires the Blender checks in `gm.toml`; other projects have no proof command yet.
+
+**Scripts** tab: the project's scripts, worker branches, loops and lint rules. Approve marks the exact
+version you read (it does not block running it), Send back goes to the Lead, Kill moves the file to
+`.gm/trash`.
+
 ## Voice and overlay (Windows)
 
 `pip install -r requirements-voice.txt`, then `yak ui --voice`. Hold Ctrl+Alt+Space, speak, let go.

@@ -2,9 +2,9 @@
 import os, re, secrets, shutil, subprocess, threading, time
 from pathlib import Path
 
-from . import brain, claude, config, scheduler, side
+from . import brain, claude, config, scheduler, side, setup
 from .harness import Harness
-from .util import read_json, write_json
+from .util import read_json, write_json, git
 
 
 def home():
@@ -79,6 +79,18 @@ class Runner:
         if released:
             lock.__enter__()
         return self.answer
+
+    def cloud(self, text):
+        """Hand the request to a Claude Code cloud session, which works from the GitHub copy."""
+        self.add("you", text)
+        env = {k: v for k, v in os.environ.items() if k not in claude.API_KEY_VARS}
+        try:
+            done = subprocess.run([claude.binary(), "--cloud", text], cwd=self.meta["repo"], env=env, text=True,
+                                  capture_output=True, stdin=subprocess.DEVNULL, timeout=180)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            return self.add("error", f"cloud session not started: {e}")
+        out = (done.stdout + done.stderr).strip()[-1500:]
+        self.add("gm" if done.returncode == 0 else "error", out or "no answer from claude")
 
     def send(self, text):
         self.add("you", text)
@@ -183,6 +195,27 @@ class Store:
             self.settings["repos"].append(str(root))
             write_json(self.dir / "app.json", self.settings)
         return str(root)
+
+    def add_folder(self, where):
+        """A folder on this computer, or a GitHub address to clone first. Adds Yak's own files
+        beside yours and commits only those."""
+        where = where.strip()
+        if re.match(r"(https://|git@)[\w.@:/~-]+$", where):
+            name = re.sub(r"\.git$", "", where.rstrip("/").rsplit("/", 1)[-1])
+            root = self.dir / "repos" / (brain.slug(name) or "repo")
+            if not root.exists():
+                root.parent.mkdir(parents=True, exist_ok=True)
+                git(self.dir, "clone", "--", where, str(root))
+        else:
+            root = Path(where).expanduser()
+            if not root.is_dir():
+                raise ValueError(f"no folder at {root}")
+        root = root.resolve()
+        if root == Path.home() or root.parent == root:
+            raise ValueError("pick a project folder, not your home folder or a whole drive")
+        if not (root / "gm.toml").is_file():
+            setup.init(root)
+        return self.add_repo(str(root))
 
     def repos(self):
         """Registered repos still on disk; one moved folder must not stop the app."""

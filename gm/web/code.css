@@ -1,0 +1,2 @@
+.codetab .source{margin:0;max-height:420px;overflow:auto;padding:14px 16px;border:1px solid var(--line);border-radius:16px;background:rgba(14,10,24,.55);font:12px/1.55 "Yak SF Mono","SF Mono",ui-monospace,Consolas,monospace;white-space:pre;flex:none}
+.codetab td:last-child{white-space:nowrap}
