@@ -100,6 +100,13 @@ Yak still requires the Blender checks in `gm.toml`; other projects have no proof
 version you read (it does not block running it), Send back goes to the Lead, Kill moves the file to
 `.gm/trash`.
 
+## Apps over MCP (Roblox Studio, Blender, ...)
+
+Add a server once with `claude mcp add --scope user <name> -- <command>`; the Lead and workers connect
+to it on their next turn. `python -m gm mcp` lists them, `python -m gm mcp off` disconnects all.
+A repo's `.mcp.json` is ignored. These tools act on your computer and your open files, outside
+worktrees and proof checks: save a version first.
+
 ## Voice and overlay (Windows)
 
 **Fast paths.** "open notepad", "click Save", "type ...", "press ...", "scroll ..." need no model.

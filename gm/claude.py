@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import osproc
-from . import models
+from . import mcp, models
 
 API_KEY_VARS = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")
 
@@ -47,7 +47,7 @@ def binary():
 
 
 def run(prompt, *, cwd, model, effort, tools=(), allowed=(), schema=None, resume=None, system=None,
-        on_event=None, ledger=None, role="", verify_model=True, timeout=1800, skills=False):
+        on_event=None, ledger=None, role="", verify_model=True, timeout=1800, skills=False, connect=False):
     if not models.calls_enabled():
         raise models.ModelCallsDisabled("model calls are disabled")
     argv = [binary(), "-p", "--output-format", "stream-json", "--verbose",
@@ -55,8 +55,10 @@ def run(prompt, *, cwd, model, effort, tools=(), allowed=(), schema=None, resume
             # "user" loads the owner's skills and plugins (and their user settings); never a repo's
             "--setting-sources", "user" if skills else "", "--strict-mcp-config",
             "--tools", ",".join([*tools, *(["Skill"] if skills else [])])]
-    if allowed:
-        argv += ["--allowedTools", ",".join([*allowed, *(["Skill"] if skills else [])]),
+    extra, connected = mcp.arguments(cwd) if connect else ([], [])
+    argv += extra
+    if allowed or connected:
+        argv += ["--allowedTools", ",".join([*allowed, *connected, *(["Skill"] if skills else [])]),
                  "--permission-mode", "acceptEdits"]
     if schema:
         argv += ["--json-schema", json.dumps(schema)]

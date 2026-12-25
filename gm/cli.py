@@ -54,6 +54,7 @@ def main(argv=None):
         a("--voice", action="store_true", help="talk button, hold-to-talk and overlay (Windows)"))
     cmd("shortcut", "put a Yak icon on the Windows desktop")
     cmd("font", "get SF Mono from Apple, or use a file you have: font [path.otf]", a("file", nargs="?"))
+    cmd("mcp", "apps the Lead and workers may use: mcp [on|off]", a("mode", nargs="?", choices=["on", "off"]))
     cmd("pointer", "may Yak borrow your pointer when nothing else works: pointer borrow|own", a("mode", choices=["borrow", "own"]))
     cmd("voice", "list Yak's voices, or pick one: voice en_GB-alan-medium",
         a("name", nargs="?"))
@@ -86,6 +87,12 @@ def main(argv=None):
         if args.cmd == "app":
             return desktop.serve(args.repo, args.voice)
         print(desktop.shortcut(args.repo))
+        return 0
+    if args.cmd == "mcp":
+        from . import mcp
+        if args.mode:
+            mcp.switch(args.mode == "on")
+        show({"on": mcp.on(), "apps": sorted(mcp.servers("."))})
         return 0
     if args.cmd == "pointer":
         from . import appstate

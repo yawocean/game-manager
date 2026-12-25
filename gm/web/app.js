@@ -422,7 +422,7 @@ async function pluginsView(body) {
   const [p, s] = await Promise.all([get('/api/plugins', {repo: repo()}), get('/api/skills', {repo: repo()})]);
   const list = (title, rows) => h('div', {class: 'card'}, h('h3', {}, `${title} (${rows.length})`), rows.length ? rows.map(r => h('div', {}, r)) : 'None yet.');
   body.append(h('div', {class: 'card'}, 'Your Claude Code skills and plugins load into the Lead and workers automatically.'),
-    list('Skills', s.skills.map(x => `${x.name} — ${x.description} [${x.source}]`)), list('Recipes', p.recipes), list('Lint rules', p.rules), list('Solved mistakes', p.lessons));
+    list('Connected apps (MCP)', p.apps), list('Skills', s.skills.map(x => `${x.name} — ${x.description} [${x.source}]`)), list('Recipes', p.recipes), list('Lint rules', p.rules), list('Solved mistakes', p.lessons));
 }
 async function statusView(body) {
   const s = await get('/api/state', {repo: repo()});

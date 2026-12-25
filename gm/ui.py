@@ -4,7 +4,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from . import brain, claude, config, dashboard, floor, improve, loops, merge, picker, scheduler, scripts, side, skills
+from . import mcp, brain, claude, config, dashboard, floor, improve, loops, merge, picker, scheduler, scripts, side, skills
 from . import appstate
 from .appstate import Schedules, Store
 from .browser import Browser, normalize
@@ -146,7 +146,8 @@ class App:
             c = cfg()
             return {"recipes": sorted(p.stem for p in (c.repo / "recipes").glob("*.json")),
                     "rules": sorted(p.stem for p in (c.repo / "rules").glob("*.json")),
-                    "lessons": improve.pitfalls(c.repo)}
+                    "lessons": improve.pitfalls(c.repo),
+                    "apps": sorted(mcp.servers(c.repo)) if mcp.on() else []}
         if path == "/api/folders":
             return picker.folders(q.get("path", ""))
         if path == "/api/github":

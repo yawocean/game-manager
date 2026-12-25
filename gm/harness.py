@@ -69,7 +69,7 @@ class Harness:
 
         r = claude.run(message, cwd=self.cfg.repo, model=model, effort=effort, system=LEAD_SYSTEM,
                        tools=("Read", "Glob", "Grep"), allowed=("Read", "Glob", "Grep"),
-                       schema=LEAD_SCHEMA, resume=self.session, on_event=show, skills=True,
+                       schema=LEAD_SCHEMA, resume=self.session, on_event=show, skills=True, connect=True,
                        ledger=self.cfg.state / "usage.jsonl", role="lead")
         if not r.ok or not r.data:
             raise RuntimeError(r.error or "Lead returned no structured answer")
