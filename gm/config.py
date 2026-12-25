@@ -2,9 +2,12 @@ import os, tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
-from .util import digest
+from . import models
+from .util import digest, read_json
 
 TOOL_ROOT = Path(__file__).resolve().parent.parent
+ROLES = {"researcher": {"label": "Haiku 5.5", "effort": "low", "id": "claude-haiku-5-5"},
+         "fixer": {"label": "Sonnet 5.6", "effort": "medium", "id": "claude-sonnet-5-6"}}
 
 
 @dataclass
@@ -51,4 +54,14 @@ def load(repo=".", path=None) -> Config:
             data["models"].get(role, {}).update({k: v for k, v in values.items() if k == "id"})
         if "allow_model_credentials" in extra.get("pool", {}):
             data["pool"]["allow_model_credentials"] = extra["pool"]["allow_model_credentials"]
+    # roles for code work; a project made before they existed gets them too
+    for role, default in ROLES.items():
+        data["models"].setdefault(role, dict(default))
+    # the owner's picks from the app, kept apart from what `gm setup` writes
+    for role, pick in read_json(repo / ".gm" / "models.json", {}).items():
+        want = data["models"].get(role)
+        if want is not None and pick.get("id") in models.CHOICES:
+            want.update(id=pick["id"], label=models.CHOICES[pick["id"]])
+        if want is not None and pick.get("effort") in models.EFFORTS:
+            want["effort"] = pick["effort"]
     return Config(data, path, repo)

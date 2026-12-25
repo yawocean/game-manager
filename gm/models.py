@@ -2,6 +2,9 @@
 import os
 
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
+# what the app offers. The CLI is still held to the one asked for: an unavailable model is an error.
+CHOICES = {"claude-opus-5-6": "Opus 5.6", "claude-sonnet-5-6": "Sonnet 5.6", "claude-haiku-5-5": "Haiku 5.5",
+           "claude-fable-5-2": "Fable 5.2", "claude-opus-5-5": "Opus 5.5", "claude-sonnet-5-5": "Sonnet 5.5"}
 
 
 class ModelCallsDisabled(RuntimeError):

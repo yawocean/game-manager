@@ -60,3 +60,16 @@ def test_a_new_project_sets_its_models_up_by_itself(tmp_path, monkeypatch):
     (tmp_path / ".gm" / "local.toml").unlink()
     freedom.switch(True)
     assert setup.ensure(config.load(tmp_path), "lead", said.append)["pool"]["allow_model_credentials"]
+
+
+def test_owner_picks_any_model_and_effort_for_each_role(tmp_path):
+    from gm import config, models, ui
+    from gm.demo import make_sandbox
+    repo = make_sandbox(tmp_path / "repo", None).repo
+    app = ui.App(repo)
+    for n, (role, model) in enumerate(zip(("builder", "utility", "lead"), models.CHOICES)):
+        app.act("role_model", {"repo": str(repo), "role": role, "model": model, "effort": models.EFFORTS[n]})
+        got = config.load(repo)["models"][role]
+        assert (got["id"], got["effort"]) == (model, models.EFFORTS[n])
+    with pytest.raises(ValueError):
+        app.act("role_model", {"repo": str(repo), "role": "builder", "model": "something-else"})

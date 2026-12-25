@@ -282,12 +282,22 @@ function sessionView(body) {
 }
 
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
+// the Lead's model is per session; every other role's model and effort is per project
+function modelMenu(anchor, leadId) {
+  const choices = Object.entries(S.boot.choices);
+  const again = items => setTimeout(() => menu(anchor, items), 0);
+  const save = (role, change) => async () => { await act('role_model', {repo: repo(), role, ...change}); await refresh(); };
+  const role = (name, m) => again([`${name}: model`, ...choices.map(([id, label]) => ({label, tick: id === m.id, run: save(name, {model: id})})),
+    '-', `${name}: effort`, ...EFFORTS.map(x => ({label: x, tick: x === m.effort, run: save(name, {effort: x})}))]);
+  menu(anchor, ['Lead model', ...choices.map(([id, label]) => ({label, tick: id === leadId, run: () => setting({model: id})})),
+    '-', 'Workers and helpers', ...Object.entries(S.boot.models).filter(([k]) => k !== 'lead').map(([k, m]) => ({label: `${k}: ${m.label} · ${m.effort}`, run: () => role(k, m)}))]);
+}
 function updateStatusbar() {
   const bar = $('#statusbar'); if (!bar) return;
   const s = current(), lead = S.boot.models.lead;
   const modelId = s?.lead?.id || lead.id, effort = s?.lead?.effort || lead.effort;
   const known = [...new Map(Object.values(S.boot.models).filter(m => m.id).map(m => [m.id, m.label])).entries()];
-  const label = known.find(k => k[0] === modelId)?.[1] || lead.label;
+  const label = S.boot.choices[modelId] || known.find(k => k[0] === modelId)?.[1] || lead.label;
   const sig = JSON.stringify([repo(), s?.brain, modelId, effort, s?.auto, s?.id, known, S.boot.models]);
   if (bar.dataset.sig === sig) return;
   bar.dataset.sig = sig;
@@ -321,9 +331,7 @@ function updateStatusbar() {
     ...(s?.parent ? [h('span', {class: 'note'}, 'Side chat: read-only, decisions go to the Lead')] : [
     btn([h('span', {}, 'Auto-run'), h('span', {class: 'badge' + (s?.auto ? ' hot' : '')}, s?.auto ? 'on' : 'off')],
       safe(() => setting({auto: !s?.auto})), {'aria-pressed': String(!!s?.auto), title: 'Run plans without asking. Merging always asks.'}),
-    btn(label, e => menu(e.currentTarget, ['Lead model (checked by gm setup)',
-      ...(known.length ? known.map(([id, name]) => ({label: name, tick: id === modelId, run: () => setting({model: id})})) : [{label: 'Run `gm setup` first', disabled: true}]),
-      '-', ...Object.entries(S.boot.models).filter(([k]) => k !== 'lead').map(([k, m]) => `${k}: ${m.label} · ${m.effort}`)])),
+    btn(label, e => modelMenu(e.currentTarget, modelId), {title: 'Models'}),
     btn([h('span', {}, effort[0].toUpperCase() + effort.slice(1)), h('span', {class: 'pill'}, h('i', {style: `width:${(EFFORTS.indexOf(effort) + 1) * 5.6}px`}))],
       e => menu(e.currentTarget, ['Effort', ...EFFORTS.map(x => ({label: x[0].toUpperCase() + x.slice(1), tick: x === effort, run: () => setting({effort: x})}))]), {title: 'Effort'})]));
 }

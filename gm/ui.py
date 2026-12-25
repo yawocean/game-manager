@@ -4,11 +4,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from . import mcp, brain, claude, config, dashboard, floor, improve, loops, merge, picker, scheduler, scripts, side, skills
+from . import models, mcp, brain, claude, config, dashboard, floor, improve, loops, merge, picker, scheduler, scripts, side, skills
 from . import appstate
 from .appstate import Schedules, Store
 from .browser import Browser, normalize
-from .util import git, read_json
+from .util import git, read_json, write_json
 
 WEB = Path(__file__).with_name("web")
 TYPES = {".html": "text/html; charset=utf-8", ".css": "text/css", ".js": "text/javascript",
@@ -78,7 +78,7 @@ class App:
             return {"repos": self.store.listing(), "repo": repo(), "account": self.account(),
                     "models": {k: {"label": m["label"], "id": m.get("id", ""), "effort": m["effort"]}
                                for k, m in c["models"].items()},
-                    "limit": claude.LAST_LIMIT, "tokens": tokens,
+                    "choices": models.CHOICES, "limit": claude.LAST_LIMIT, "tokens": tokens,
                     "failures": len(improve.open_incidents(c)), "schedules": self.schedules.all()}
         if path == "/api/events":
             runner = self.store.get(q["session"])
@@ -233,6 +233,16 @@ class App:
             return {"brain": meta["brain"]}
         elif name == "stop":
             store.get(a["session"]).stop()
+        elif name == "role_model":
+            root = Path(store.repo(a.get("repo")))
+            if a["role"] not in config.load(root)["models"]:
+                raise ValueError("no such role")
+            if a.get("model") and a["model"] not in models.CHOICES or a.get("effort") and a["effort"] not in models.EFFORTS:
+                raise ValueError("unknown model or effort")
+            picks = read_json(root / ".gm" / "models.json", {})
+            picks.setdefault(a["role"], {}).update({k: v for k, v in (("id", a.get("model")), ("effort", a.get("effort"))) if v})
+            (root / ".gm").mkdir(exist_ok=True)
+            write_json(root / ".gm" / "models.json", picks)
         elif name in ("rename", "settings"):
             meta = store.get(a["session"]).meta
             if name == "rename" and str(a["title"]).strip():
@@ -250,7 +260,7 @@ class App:
                 meta.setdefault("lead", {})["effort"] = a["effort"]
             if a.get("model"):
                 known = {m.get("id") for m in config.load(meta["repo"])["models"].values()}
-                if a["model"] not in known:
+                if a["model"] not in known and a["model"] not in models.CHOICES:
                     raise ValueError("model was not verified by gm setup")
                 meta.setdefault("lead", {})["id"] = a["model"]
             store.save(meta)

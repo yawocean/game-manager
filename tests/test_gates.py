@@ -21,3 +21,30 @@ def test_gates_run_on_the_committed_files_and_anything_wrong_blocks(tmp_path):
     assert len(gates.check(repo, "HEAD")) == 1
     cli.main(["--repo", str(repo), "gate", "clear"])
     assert gates.commands(repo) == []
+
+
+def test_code_work_reaches_the_project_only_when_the_owner_says_and_never_over_edits(tmp_path):
+    from gm.demo import make_sandbox
+    from gm.harness import Harness
+    repo = make_sandbox(tmp_path / "repo", None).repo
+    (repo / "recipes").mkdir(exist_ok=True)
+    (repo / "recipes" / "export_prop.json").write_text("{}")
+    answers = ["n", "y", "y"]
+    h = Harness(repo, ask=lambda q: answers.pop(0), say=lambda t: None)
+    assert {"researcher", "fixer"} <= set(h.cfg["models"])
+    h.game = "pony"
+    assert h.tasks({"job": "j", "recipe": "export_prop", "tasks": [
+        {"id": "a", "brief": "b", "owned_paths": ["src/"], "artifacts": ["src/x.lua"], "criteria": ["c"],
+         "if_blocked": "stop", "role": "fixer"}]})
+    start = git(repo, "rev-parse", "HEAD")
+    git(repo, "checkout", "-q", "-b", "work")
+    (repo / "x.lua").write_text("new")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "work")
+    cand = {"target_sha": start, "candidate": git(repo, "rev-parse", "HEAD")}
+    git(repo, "checkout", "-q", "main")
+    assert h.offer(cand, True) == "eligible" and not (repo / "x.lua").exists()
+    (repo / "x.lua").write_text("mine, not committed")
+    assert h.offer(cand, True) == "refused" and (repo / "x.lua").read_text() == "mine, not committed"
+    (repo / "x.lua").unlink()
+    assert h.offer(cand, True) == "merged" and (repo / "x.lua").read_text() == "new"

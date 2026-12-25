@@ -2,9 +2,9 @@
 import contextlib, json, re, shutil, sys, tempfile, time
 from pathlib import Path
 
-from . import gates, setup, brain, claude, config, contracts, evidence, improve, incidents, merge, pool, scheduler
+from . import freedom, gates, setup, brain, claude, config, contracts, evidence, improve, incidents, merge, pool, scheduler
 from . import worktrees
-from .util import git, read_json, write_json
+from .util import git, read_json, under, write_json
 
 
 def obj(**props):
@@ -13,7 +13,7 @@ def obj(**props):
 
 TEXT, LIST = {"type": "string"}, {"type": "array", "items": {"type": "string"}}
 LEAD_SCHEMA = obj(reply=TEXT, job=TEXT, recipe=TEXT, tasks={"type": "array", "items": obj(
-    id=TEXT, brief=TEXT, role={"type": "string", "enum": ["builder", "utility", "workflow"]},
+    id=TEXT, brief=TEXT, role={"type": "string", "enum": ["builder", "fixer", "researcher", "utility", "workflow"]},
     deps=LIST, owned_paths=LIST, artifacts=LIST, criteria=LIST, if_blocked=TEXT)})
 LEAD_SYSTEM = """You are the Lead. The owner talks only to you. You cannot edit or run anything: you
 read the repo and either answer (tasks = []) or propose a task graph the Python engine will run.
@@ -24,7 +24,11 @@ if blocked. Define criteria before work starts. Independent tasks run in paralle
 of an existing recipes/<name>.json that proves the result. Your memory is the second brain: read
 brain/wiki/index.md first, then only the pages you need, cite them as [[name]], and put what a worker
 needs into its brief. Prefer the fewest tasks and model calls:
-if an existing recipe or script does it, say so. Never ask the owner to relay messages."""
+if an existing recipe or script does it, say so. Never ask the owner to relay messages.
+Roles: builder (strongest) designs and writes new systems; fixer repairs and changes existing code;
+researcher reads the project, docs and the web and writes findings to notes/<job>-<task id>.md, which
+is its artifact. When something is unknown, make a researcher task and let the builder or fixer task
+depend on it. owned_paths may be any folder of this project, e.g. src/ in a Roblox game."""
 FIX_SCHEMA = obj(note=TEXT, resolutions={"type": "array", "items": obj(
     incident=TEXT, how={"type": "string", "enum": ["lint", "regression", "refactor", "defer"]},
     test=TEXT, rule_json=TEXT, bad_args=LIST, why=TEXT)})
@@ -52,7 +56,7 @@ class Harness:
         self.cfg = setup.ensure(self.cfg, role, self.say)
         m = self.cfg["models"][role]
         if not m.get("id"):
-            raise RuntimeError(f"{role} ({m['label']}) is not set up: run `gm setup`")
+            raise RuntimeError(f"{role}: {m['label']} did not answer on your subscription. Pick another model in the bar under the chat box.")
         return m["id"], m["effort"]
 
     def lead(self, message):
@@ -60,7 +64,7 @@ class Harness:
         where = brain.root(self.cfg.repo).relative_to(self.cfg.repo).as_posix()
         if self.game:
             message = (f"[This session is only for the game '{self.game}'. Its assets go under "
-                       f"assets/{self.game}/. Its second brain is {where}/; do not read other games' brains.]\n"
+                       f"assets/{self.game}/ (code goes where the project keeps it). Its second brain is {where}/; do not read other games' brains.]\n"
                        + message)
         elif where != "brain":
             message = f"[Your second brain for this session is {where}/.]\n" + message
@@ -114,7 +118,7 @@ class Harness:
         if not (self.cfg.repo / "recipes" / f"{plan['recipe']}.json").is_file():
             raise ValueError(f"no recipe named {plan['recipe']!r}")
         outside = [p for t in plan["tasks"] for p in t.get("owned_paths", [])
-                   if self.game and not p.startswith((f"assets/{self.game}/", "recipes/"))]
+                   if self.game and p.startswith("assets/") and not p.startswith(f"assets/{self.game}/")]
         if outside:
             raise ValueError(f"outside this session's game (assets/{self.game}/): {', '.join(outside)}")
         return contracts.load_plan({"tasks": [
@@ -123,8 +127,10 @@ class Harness:
 
     # -- execution: no model decides anything below this line --------------------------------
     def execute(self, job, recipe, tasks):
+        if not self.cfg["pool"]["allow_model_credentials"] and freedom.on():
+            self.cfg.data["pool"]["allow_model_credentials"] = True  # full access already covers workers
         if not self.cfg["pool"]["allow_model_credentials"]:
-            raise RuntimeError("model workers are not allowed yet: run `gm setup`")
+            raise RuntimeError("workers are not allowed yet: run `python -m gm access full`, or `gm setup`")
         for t in tasks:
             self.model(t.role)
         job = f"{job}-{int(time.time()) % 100000}"
@@ -156,9 +162,8 @@ class Harness:
                 improve.capture(self.cfg, "gate", job, failed[0][:400])
                 self.say("blocked by pass gates:\n" + "\n".join(failed)[-1500:])
                 return "blocked"
-            if not any(p.startswith("assets/") for t in tasks for p in t.owned_paths):
-                self.say(f"pass gates passed. Not merged: the work is in commit {cand['candidate'][:12]} for you to merge.")
-                return "eligible"
+        if not any(p.startswith(("assets/", "recipes/")) for t in tasks for p in t.owned_paths):
+            return self.offer(cand, bool(gates.commands(self.cfg.repo)))
         self.say("proving the combined commit…")
         packet = evidence.produce(self.cfg, job, recipe, base, cand["candidate"])
         scope = [p for t in tasks for p in t.owned_paths]
@@ -176,6 +181,28 @@ class Harness:
                 return "merged" if done["admitted"] else "refused"
             return "eligible"
         return "blocked"
+
+    def offer(self, cand, gated):
+        """Code work has no Blender proof. It reaches the project only if the owner says so."""
+        commit = cand["candidate"]
+        changed = git(self.cfg.repo, "diff", "--name-only", "--no-renames", cand["target_sha"], commit).splitlines()
+        held = [p for p in changed if under(p, self.cfg["policy"]["protected_paths"])]
+        if held:
+            self.say(f"not merged: it changes protected files ({', '.join(held)}). Commit {commit[:12]}.")
+            return "blocked"
+        state = "Your pass gates passed." if gated else "Nothing checked this: no pass gates are set for this project."
+        self.say(f"{state}\nChanged: {', '.join(changed)}")
+        if self.ask(f"{state} Merge into your project? [y/N] ").strip().lower() != "y":
+            self.say(f"not merged; the work is in commit {commit[:12]}")
+            return "eligible"
+        try:
+            git(self.cfg.repo, "merge", "--no-edit", "-q", commit)
+        except RuntimeError as e:  # your own uncommitted or conflicting edits are never overwritten
+            git(self.cfg.repo, "merge", "--abort", check=False)
+            self.say(f"could not merge without touching your edits: {e}\nThe work is in commit {commit[:12]}.")
+            return "refused"
+        self.say("merged")
+        return "merged"
 
     # -- self-improvement --------------------------------------------------------------------
     def improve(self):

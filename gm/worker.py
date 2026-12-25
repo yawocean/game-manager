@@ -26,9 +26,10 @@ def main():
     wanted = brief.get("pass_gates") or []
     if wanted:
         prompt += "\nYour work is rejected unless all of these pass. Run them and fix what fails:\n" + "\n".join(wanted)
+    web = ("WebSearch", "WebFetch") if brief["role"] == "researcher" else ()
     r = claude.run(prompt, cwd=".", model=role["id"], effort=role["effort"], system=SYSTEM,
-                   tools=("Read", "Write", "Edit", "Glob", "Grep", "Bash"),
-                   allowed=("Read", "Glob", "Grep", f"Bash({prefix}:*)", "Bash(rm -r scratch:*)", *(f"Bash({c})" for c in wanted)),
+                   tools=("Read", "Write", "Edit", "Glob", "Grep", "Bash", *web),
+                   allowed=("Read", "Glob", "Grep", *web, f"Bash({prefix}:*)", "Bash(rm -r scratch:*)", *(f"Bash({c})" for c in wanted)),
                    on_event=progress, skills=True, connect=True,  # gates judge the files; live app edits are outside them
                    ledger=cfg.state / "usage.jsonl", role=brief["role"])
     print(r.text or r.error)
