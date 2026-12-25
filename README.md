@@ -75,6 +75,13 @@ Sidebar → Dashboard: share of tasks done, outstanding and finished worker task
 last did, scheduled tasks, per-game counts and workflow metrics. Re-prompt, view the work, or fire a
 running worker from the table. Everything is read from local records; nothing calls a model.
 
+## Loops
+
+Sidebar → Loops: each brain's repeating procedures as cards and arrows (`loops.json` in that brain).
+Click a card for its steps, drag cards and arrows, add branches. "Add a step" takes your own words
+and sends them to the Lead, which plans a worker for it and waits for your approval as usual. A new
+brain starts with the workspace's own loop; other loops are the ones you or your agents add.
+
 ## Voice and overlay (Windows)
 
 `pip install -r requirements-voice.txt`, then `yak ui --voice`. Hold Ctrl+Alt+Space, speak, let go.
@@ -90,8 +97,10 @@ sandbox: watch it. Screenshots go to Anthropic like any prompt, so hide what you
 
 **Voice.** `yak voice` lists male voices; `yak voice en_GB-alan-medium` downloads and picks one.
 Without one, the Windows male voice is used.
-A dot yak sits bottom right, mouths its replies, and while another window is in front tells you
-when a session needs your OK, finishes or fails.
+A painted yak, about 200 pixels wide on a 1080p screen, stands above the taskbar on the right. It
+mouths its replies, and while another window is in front tells you when a session needs your OK,
+finishes or fails. It lets clicks through and fades when the mouse is over it. The same yak stands
+on the message box in the app and follows the open session.
 Microphone, keys, speech and overlay have not been run on a real computer yet.
 
 ## Second brain

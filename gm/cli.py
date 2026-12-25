@@ -53,6 +53,7 @@ def main(argv=None):
     cmd("app", "Yak in its own window",
         a("--voice", action="store_true", help="talk button, hold-to-talk and overlay (Windows)"))
     cmd("shortcut", "put a Yak icon on the Windows desktop")
+    cmd("font", "use your own SF Mono file in the app: font path/to/SFMono-Regular.otf", a("file"))
     cmd("voice", "list Yak's voices, or pick one: voice en_GB-alan-medium",
         a("name", nargs="?"))
     cmd("keys", "show or change the voice keys, e.g. keys talk=ctrl+shift+v",
@@ -84,6 +85,19 @@ def main(argv=None):
         if args.cmd == "app":
             return desktop.serve(args.repo, args.voice)
         print(desktop.shortcut(args.repo))
+        return 0
+    if args.cmd == "font":
+        import shutil
+        from pathlib import Path
+        from . import appstate
+        source = Path(args.file)
+        if source.suffix.lower() not in (".otf", ".ttf"):
+            raise SystemExit("give an .otf or .ttf file")
+        target = appstate.home() / "fonts" / f"sfmono{source.suffix.lower()}"
+        shutil.rmtree(target.parent, ignore_errors=True)
+        target.parent.mkdir(parents=True)
+        shutil.copy(source, target)
+        show({"font": str(target)})
         return 0
     if args.cmd == "voice":
         from . import speech

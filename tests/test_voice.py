@@ -72,50 +72,15 @@ def test_hold_to_talk_records_only_while_held(app):
     assert log == ["start", "finish"] and got == ["hello"]
 
 
-def test_pet_speaks_on_changes_and_animates():
+def test_pet_speaks_on_changes():
     from gm import pet
     assert pet.news({}, {"Reef": "done"}) == []  # nothing on first look
-    assert pet.news({"Reef": "working"}, {"Reef": "done"}) == ["Reef is done. Nice and easy."]
-    assert pet.news({"Reef": "working"}, {"Reef": "waiting"}) == ["Reef needs your OK, whenever you're ready."]
-    assert pet.news({"Reef": "working"}, {"Reef": "error"}) == ["Reef hit a snag. Worth a look."]
+    assert pet.news({"Reef": "working"}, {"Reef": "done"}) [0].startswith("Reef is done.")
+    assert pet.news({"Reef": "working"}, {"Reef": "waiting"}) [0].startswith("Reef needs your OK.")
+    assert pet.news({"Reef": "working"}, {"Reef": "error"}) [0].startswith("Reef hit a snag.")
     assert pet.news({"Reef": "waiting"}, {"Reef": "waiting"}) == []
     both = pet.news({"A": "working", "B": "working"}, {"A": "done", "B": "waiting"})
     assert [line[0] for line in both] == ["B", "A"]  # what needs the owner comes first
-    assert len({len(row) for row in pet.ART["grid"] + pet.ART["parts"]}) == 1
-    assert len(pet.ART["grid"]) == len(pet.ART["parts"])
-    shade = lambda t, mood: [d[-1] for d in pet.dots(t, mood)]
-    assert shade(1.0, "talking") != shade(1.0, "idle")
-    assert shade(0.05, "idle") != shade(1.0, "idle")  # blink
-
-
-def test_pet_poses_tell_the_moods_apart():
-    from gm import pet
-    span = lambda mood, part, seconds=60: [pet.pose(i / 30, mood)[part] for i in range(seconds * 30)]
-    lids = sorted(span("idle", "lid"))
-    assert 0.3 < lids[len(lids) // 2] < 0.6 and lids[-1] == 1  # half shut at rest, and it blinks
-    assert max(span("idle", "mouth")) > 0.9  # yawns
-    assert max(span("idle", "chew")) > 0.8 and max(span("idle", "left")) > 0.6  # chews, flicks an ear
-    assert min(span("listening", "left")) > 0.8 and min(span("listening", "lid")) < 0.1  # ears up, eyes open
-    assert len({round(m, 1) for m in span("talking", "mouth", 5)}) > 5  # the mouth keeps moving
-    assert min(span("thinking", "think")) == 1 and max(span("idle", "think")) == 0
-
-
-def test_pet_keeps_the_same_dots_and_moves_smoothly():
-    from gm import pet
-    held, last = None, None
-    for i in range(45 * 30):
-        t = i / 30
-        mood = ("idle", "listening", "thinking", "talking")[int(t / 9) % 4] if t < 36 else "idle"
-        held = pet.ease(held, pet.pose(t, mood))
-        now = pet.dots(t, held=held)
-        if last:
-            assert len(now) == len(last)
-            settling = t < 36.5 and t % 9 < 0.3  # an ear may spring when the mood changes
-            step = max(abs(a[0] - b[0]) + abs(a[1] - b[1]) for a, b in zip(now, last))
-            assert step < (2.5 if settling else 0.8)
-        last = now
-        assert all(0 <= d[2] < 1 and len(d[3]) == 7 for d in now)
-    assert len(now) < 1000  # each one is a canvas item
 
 
 def test_pet_names_sessions_that_share_a_title():
@@ -126,42 +91,6 @@ def test_pet_names_sessions_that_share_a_title():
                        {"name": "cave", "sessions": [row(5, "New session", "done")]}])
     assert names == {1: ("New session in reef", "waiting"), 2: ("New session in reef, number 2", "done"),
                      3: ("Boats", "done"), 5: ("New session in cave", "done")}
-
-
-def test_overlay_reuses_the_yaks_dots():
-    import queue
-    from gm import overlay, pet
-
-    class Canvas:
-        def __init__(self):
-            self.made, self.touched, self.tags = 0, 0, []
-
-        def make(self, *a, **k):
-            self.made += 1
-            self.tags.append(k.get("tags"))
-            return self.made
-        create_oval = create_text = create_polygon = create_rectangle = make
-        coords = itemconfig = lambda self, *a, **k: setattr(self, "touched", self.touched + 1)
-        bbox = lambda self, *a: (0, 0, 10, 10)
-        tag_lower = lambda self, *a: None
-
-        def delete(self, tag):
-            self.tags = [t for t in self.tags if t != tag]
-
-    o = overlay.Overlay.__new__(overlay.Overlay)
-    o.events, o.rows, o.w, o.h = queue.Queue(), [("Reef", "working")], 1920, 1080
-    o.canvas, o.talk_until, o.read_at = Canvas(), 0, 1e12
-    o.pose, o.shown, o.said = None, [], None
-    o.state = {"listening": False, "heard": "", "reply": "", "until": 0}
-    o.root = type("Root", (), {"after": lambda *a: None, "winfo_pointerxy": lambda self: (0, 0)})()
-    o.draw()
-    dots = len(pet.dots(0))
-    assert o.canvas.tags.count(None) == dots and not o.canvas.tags.count("bubble")
-    o.post(reply="Reef is done.")
-    o.draw()
-    assert o.canvas.tags.count(None) == dots and o.canvas.tags.count("bubble") == 4
-    o.draw()
-    assert o.canvas.tags.count("bubble") == 4 and o.canvas.tags.count("agent") == 3
 
 
 def test_talk_button_counts_as_holding_the_key():

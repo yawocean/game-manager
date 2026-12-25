@@ -10,7 +10,7 @@ VOICES = {"en_US-ryan-high": "American, deep and clear",
           "en_GB-alan-medium": "British, calm and bookish",
           "en_US-joe-medium": "American, relaxed",
           "en_GB-northern_english_male-medium": "Northern English, warm"}
-DEFAULT = "en_US-ryan-high"
+DEFAULT = "en_GB-northern_english_male-medium"
 
 
 def folder():
@@ -48,7 +48,7 @@ class PiperSpeaker:
         self.voice, self.output, self.options = voice, output, {}
         try:  # a touch slower and less even than the default reads as a person
             from piper import SynthesisConfig
-            self.options = {"syn_config": SynthesisConfig(length_scale=1.06, noise_w_scale=0.9)}
+            self.options = {"syn_config": SynthesisConfig(length_scale=1.08, noise_scale=0.75, noise_w_scale=1.05)}
         except ImportError:
             pass
         self.lines, self.turn = queue.Queue(), 0
@@ -77,7 +77,7 @@ class PiperSpeaker:
                             break
                         stream.write(data[i:i + 4096])
                 if rate and turn == self.turn:  # a breath: longer after a sentence than a clause
-                    seconds = 0.24 if text.rstrip().endswith((".", "!", "?")) else 0.1
+                    seconds = 0.34 if text.rstrip().endswith((".", "!", "?")) else 0.14
                     stream.write(bytes(int(rate * seconds) * 2))
             except Exception as e:
                 print(f"speech failed: {e}", file=sys.stderr, flush=True)

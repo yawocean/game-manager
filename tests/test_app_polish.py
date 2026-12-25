@@ -281,8 +281,9 @@ def test_nothing_is_cut_off_in_a_narrow_window(page, width):
     page.evaluate("document.querySelector('#app').classList.remove('no-side')")
     page.evaluate("showPane('files')")
     page.wait_for_timeout(500)
-    box = page.locator("#pane").bounding_box()
-    close = page.get_by_role("button", name="Close pane").bounding_box()
+    places = lambda: (page.locator("#pane").bounding_box(), page.get_by_role("button", name="Close pane").bounding_box())
+    assert wait(lambda: places() == (page.wait_for_timeout(120), places())[1])  # done sliding, however busy the machine
+    box, close = places()
     assert box["x"] >= 0 and box["x"] + box["width"] <= width
     assert close["x"] + close["width"] <= box["x"] + box["width"]
     page.evaluate("showPane(null); go('scheduled')")
@@ -308,3 +309,21 @@ def test_side_chat_opens_from_the_session_menu(page):
     page.locator("#menu button", has_text="About this session").click()
     page.locator(".statusbar .note").wait_for()
     assert page.get_by_role("button", name="Commands and skills").is_hidden() and page.problems == []
+
+
+def test_yak_stands_on_the_message_box_and_follows_the_session(page):
+    state = lambda: page.evaluate("Perch.box?.dataset.state")  # the page's CSP blocks wait_for_function
+    assert wait(lambda: state() == "idle")
+    assert page.evaluate("""() => { const c = Perch.box, d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+        let n = 0; for (let i = 3; i < d.length; i += 4) n += d[i] > 200; return n / (d.length / 4); }""") > 0.15
+    assert page.evaluate("getComputedStyle(Perch.box).pointerEvents") == "none"  # never in the way of a click
+    page.evaluate("Perch.tell = () => {}")  # the session's own polls stay out of this
+    for script, mood in (("Perch.status = 'working'", "work"), ("Perch.mood = 'happy'; Perch.until = 1e12", "happy"),
+                          ("Perch.until = 0; Perch.status = 'idle'; Perch.active = -1e9", "sleep")):
+        page.evaluate(script + "; Perch.wake()")
+        assert wait(lambda: state() == mood), mood
+    page.emulate_media(reduced_motion="reduce")
+    page.wait_for_timeout(300)
+    before = page.evaluate("Perch.yak.t")
+    page.wait_for_timeout(1300)
+    assert page.evaluate("Perch.yak.t") == before

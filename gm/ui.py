@@ -4,14 +4,15 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from . import brain, claude, config, dashboard, improve, merge, scheduler, side, skills
+from . import brain, claude, config, dashboard, improve, loops, merge, scheduler, side, skills
+from . import appstate
 from .appstate import Schedules, Store
 from .browser import Browser, normalize
 from .util import git, read_json
 
 WEB = Path(__file__).with_name("web")
 TYPES = {".html": "text/html; charset=utf-8", ".css": "text/css", ".js": "text/javascript",
-         ".svg": "image/svg+xml"}
+         ".svg": "image/svg+xml", ".webp": "image/webp", ".json": "application/json"}
 CSP = ("default-src 'self'; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; "
        "script-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
 TERMINAL_TIMEOUT = 120
@@ -146,6 +147,8 @@ class App:
             return {"recipes": sorted(p.stem for p in (c.repo / "recipes").glob("*.json")),
                     "rules": sorted(p.stem for p in (c.repo / "rules").glob("*.json")),
                     "lessons": improve.pitfalls(c.repo)}
+        if path == "/api/loops":
+            return {"loops": loops.load(repo())}
         if path == "/api/dashboard":
             return dashboard.build(self.store, self.schedules, repo())
         if path == "/api/state":
@@ -158,6 +161,17 @@ class App:
     # ---- actions ------------------------------------------------------------------------
     def act(self, name, a):
         store = self.store
+        if name in ("loop_save", "loop_assign"):
+            repo_ = store.repo(a.get("repo"))
+            with brain.use(a.get("brain", "")):
+                if name == "loop_save":
+                    return loops.save(repo_, a["loop"])
+                loop = next(x for x in loops.load(repo_) if x["id"] == a["loop"])
+                node = next(n for n in loop["nodes"] if n["id"] == a["node"])
+                text = loops.brief(loop, node)
+            session = a.get("session") or self.act("new_session", {"repo": repo_})["id"]
+            self.act("send", {"session": session, "text": text})
+            return {"session": session}
         if name == "fire":
             branch = str(a["branch"])
             if not branch.startswith("gm/"):
@@ -283,7 +297,11 @@ def handler(app):
                 if not self.allowed(q.get("t")):
                     return self.reply(403, {"error": "open the URL printed by `gm ui`"})
                 return self.reply(200, (WEB / "index.html").read_bytes(), TYPES[".html"])
-            if url.path in ("/style.css", "/app.js", "/logo.svg", "/dashboard.js", "/dashboard.css") and self.local():  # static, holds no secrets
+            if url.path == "/sfmono" and self.local():
+                font = next(iter(sorted((appstate.home() / "fonts").glob("sfmono.*"))), None)
+                return self.reply(200, font.read_bytes(), "font/otf") if font else self.reply(204, b"", "font/otf")  # none added: not an error
+            if url.path in ("/style.css", "/app.js", "/logo.svg", "/dashboard.js", "/dashboard.css",
+                            "/yak.js", "/yak.webp", "/yak.json", "/loops.js", "/loops.css") and self.local():  # static, holds no secrets
                 f = WEB / url.path[1:]
                 return self.reply(200, f.read_bytes(), TYPES[f.suffix])
             if not self.allowed(self.headers.get("X-Token")):

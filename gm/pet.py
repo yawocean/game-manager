@@ -1,158 +1,232 @@
-"""The yak pet: how it holds itself this instant, which dots that makes, and when it speaks up."""
+"""The yak pet: a painted 2D puppet moved by springs, and when it speaks up.
+gm/web/yak.js is the same rig for the app window; tests/test_yak.py checks that they agree."""
 import math
 
 from .config import TOOL_ROOT
 from .util import read_json
 
-ART = read_json(TOOL_ROOT / "gm" / "web" / "pet.json")
-WIDTH, HEIGHT = len(ART["grid"][0]), len(ART["grid"])
-RGB = {k: tuple(int(v[i:i + 2], 16) for i in (1, 3, 5)) for k, v in ART["colors"].items()}
-# (column, row, colour name, part). Parts: b body, f fringe, t tail, k hoof, h head, c curls, l r ears,
-# e E eyes, x mouth, j jaw.
-CELLS = [(x, y, c, ART["parts"][y][x]) for y, line in enumerate(ART["grid"]) for x, c in enumerate(line) if c != "."]
-CELLS.sort(key=lambda cell: "btfkhlrcxjeE".index(cell[3]))  # back to front
-GRASS = [(-1, 0.1), (-1.9, -0.1), (-2.8, -0.5), (-3.6, -1.1), (-4.4, -0.9)]
-MIX = {}
+WEB = TOOL_ROOT / "gm" / "web"
+ART = read_json(WEB / "yak.json")
+WIDTH, HEIGHT, FEET = 1500, 1740, (755, 1640)  # the drawing's size, and the middle of its ground shadow
+TAU = math.pi * 2
 
 
-def mix(a, b, k):
-    """Colour a turning into b, in 16 steps so colours repeat and can be reused."""
-    k = max(0, min(16, round(k * 16)))
-    if (a, b, k) not in MIX:
-        MIX[a, b, k] = "#%02x%02x%02x" % tuple(round(p + (q - p) * k / 16) for p, q in zip(RGB[a], RGB[b]))
-    return MIX[a, b, k]
+def wave(t, f, p=0):
+    return math.sin(t * f * TAU + p)
 
 
-def bump(t, start, length):
-    """0, up to 1 and back to 0 while t is inside the window."""
-    k = (t - start) / length
-    return math.sin(math.pi * k) ** 2 if 0 < k < 1 else 0
+def clamp(v, a, b):
+    return max(a, min(b, v))
 
 
-def hold(t, start, length, edge=0.5):
-    """Like bump, but it rises, stays at 1, then falls."""
-    k = max(0, min(1, (t - start) / edge, (start + length - t) / edge))
-    return k * k * (3 - 2 * k)
+def mul(a, b):
+    return (a[0] * b[0] + a[2] * b[1], a[1] * b[0] + a[3] * b[1], a[0] * b[2] + a[2] * b[3],
+            a[1] * b[2] + a[3] * b[3], a[0] * b[4] + a[2] * b[5] + a[4], a[1] * b[4] + a[3] * b[5] + a[5])
 
 
-def pose(t, mood="idle"):
-    """How the yak holds itself at time t. mood: idle, listening, talking or thinking.
-    lid: 0 wide open, 1 shut. Turns are in cells or radians."""
-    p = {"breath": math.sin(t * 1.15), "x": 0.35 * math.sin(t * 0.47), "y": 0.3 * math.sin(t * 1.15 - 0.7),
-         "tilt": 0.035 * math.sin(t * 0.61 + 1), "lid": 0.42 + 0.05 * math.sin(t * 0.3), "mouth": 0, "chew": 0,
-         "left": 0.15 * math.sin(t * 0.9), "right": 0.15 * math.sin(t * 0.8 + 2),
-         "look_x": 0.8 * math.sin(t * 0.23) ** 3, "look_y": 0.1, "swish": 0.7 + 0.3 * math.sin(t * 0.37),
-         "hear": 0, "think": 0, "grass": 1}
-    blink = max(bump(t % 5.3, 0.6, 0.55), bump(t % 13.1, 9.0, 0.45))
-    if mood != "listening":  # flicks; a listening ear holds still
-        p["left"] += 0.9 * math.sin(t * 14) * bump(t % 7.9, 3, 0.8)
-        p["right"] += 0.9 * math.sin(t * 14) * bump(t % 11.3, 6, 0.8)
-    if mood == "idle":
-        yawn = hold(t % 41, 30, 3.4, 1.1)
-        chewing = hold(t % 17, 5, 7) * (1 - yawn)
-        p["chew"] = chewing * math.sin(t * 5.2)
-        p["mouth"] = max(0.16 * chewing * (1 + math.sin(t * 5.2 + 1.6)), yawn)
-        p["lid"] += 0.6 * yawn
-        p["y"] -= 0.9 * yawn
-        p["tilt"] -= 0.05 * yawn
-        p["left"] -= 0.7 * yawn
-        p["right"] -= 0.7 * yawn
-        p["grass"] = 1 - yawn
-    elif mood == "listening":
-        p.update(lid=0.04, tilt=0.11 + 0.015 * math.sin(t * 1.3), look_x=0.1, look_y=0, hear=1, grass=0.0)
-        p["left"] += 1.1
-        p["right"] += 1.1
-        p["y"] -= 0.35
-    elif mood == "talking":
-        phrase = 0.35 + 0.65 * (0.5 + 0.5 * math.sin(t * 2.1)) ** 0.5
-        p["mouth"] = phrase * (0.5 + 0.5 * math.sin(t * 11 + 2 * math.sin(t * 4.3)))
-        p["y"] += 0.35 * math.sin(t * 4.2) - 0.12 * p["mouth"]
-        p["tilt"] += 0.04 * math.sin(t * 2.1)
-        p.update(lid=0.3, look_x=0.15 * math.sin(t), grass=0.0)
-    elif mood == "thinking":
-        p.update(lid=0.3, look_x=0.9, look_y=-0.6, tilt=-0.09 + 0.02 * math.sin(t * 1.1), think=1,
-                 chew=0.45 * math.sin(t * 1.7), grass=0.0)
-    p["lid"] = min(1, p["lid"] + blink)
-    return p
+def at(px, py, r=0, sx=1, sy=1, x=0, y=0):
+    """Turn by r degrees and scale about (px, py), then move by (x, y)."""
+    c, n = math.cos(math.radians(r)), math.sin(math.radians(r))
+    return (c * sx, n * sx, -n * sy, c * sy, px + x - c * sx * px + n * sy * py, py + y - n * sx * px - c * sy * py)
 
 
-def ease(old, new, k=0.35):
-    """One step from the old pose towards the new, so moods flow into each other."""
-    return {name: old[name] + (value - old[name]) * k for name, value in new.items()} if old else new
+class Yak:
+    """States: idle, walk, talk, listen, think, work, happy, ask, snag, sleep."""
+
+    def __init__(self, seed=7):
+        self.t, self.walk, self.state, self.since, self.seed, self.dir = 0, 0, "idle", 0, seed, 1
+        self.blink, self.glance, self.flick, self.breeze, self.gx = 2, 3, 2.5, 4, 0
+        self.habit, self.began, self.next = "", 0, 5
+        self.x = {k: 1.0 if k == "open" else 0.0 for k in ART["springs"]}
+        self.v = dict.fromkeys(ART["springs"], 0.0)
+
+    def rand(self):
+        self.seed = self.seed * 16807 % 2147483647
+        return self.seed / 2147483647
+
+    def set(self, state):
+        if state != self.state:
+            self.state, self.since = state, 0
+            self.v["squash"] -= 0.55
+
+    def step(self, dt):
+        for _ in range(min(12, max(1, math.floor(dt * 120 + 0.5)))):
+            self.tick(1 / 120)
+
+    def tick(self, dt):
+        self.t += dt
+        self.since += dt
+        t, q, sin = self.t, self.since, math.sin
+        go = {"y": 0, "squash": .011 * wave(t, .27), "lean": .5 * wave(t, .11),
+              "headRot": 2.1 * wave(t, .13) + .8 * wave(t, .31, 1), "headX": 3 * wave(t, .09),
+              "headY": 7 * wave(t, .27, -.9), "tail": 8 * wave(t, .36) + 3 * wave(t, .83), "look": self.gx,
+              "lookY": 0, "open": 1, "happy": 0, "shut": 0, "mouth": 0, "gait": 0, "gust": 0, "wink": 0}
+        if t > self.glance:
+            self.gx = 0 if self.rand() < .45 else (self.rand() - .5) * 28
+            self.glance = t + 1.6 + self.rand() * 3
+        if t > self.flick:
+            self.v["tail"] += (-1 if self.rand() < .5 else 1) * 150
+            self.flick = t + 1.8 + self.rand() * 3
+        if t > self.breeze:  # a gust runs through the fur
+            self.v["gust"] += 9
+            self.breeze = t + 5 + self.rand() * 5
+        if self.state == "idle":
+            self.fidget(go, t - self.began)
+        if self.state == "walk":
+            self.walk += dt * 1.55
+            p = self.walk * TAU
+            go.update(gait=1, y=-13 * abs(sin(p)), lean=1.1 * sin(p) + 1, squash=.022 * math.cos(2 * p),
+                      headRot=2.6 * sin(p - .6), headY=10 * math.cos(2 * p - .7), tail=12 * sin(p - .9), look=8, gust=.5)
+        elif self.state == "talk":  # syllables: quick mouth shapes inside slower phrases
+            phrase = clamp(1.5 * wave(t, .42) + 1.25, 0, 1)
+            beat = phrase * max(0, .55 * wave(t, 4.3) + .35 * wave(t, 2.7, 1) + .3)
+            go.update(mouth=beat, headRot=4 * wave(t, .38) + 1.8 * wave(t, .9), headY=-12 * beat - 6 * phrase,
+                      squash=.014 * beat, look=9 * wave(t, .21))
+        elif self.state == "listen":
+            go.update(headRot=-6 + wave(t, .3), headY=-12, look=6, lookY=-5, y=-40 if q < .2 else 0)
+        elif self.state == "think":
+            go.update(headRot=(-5 if q // 2.4 % 2 else 4.5) + 1.8 * wave(t, .2), headY=4, look=13 + 5 * wave(t, .17), lookY=-13)
+        elif self.state == "work":
+            go.update(headRot=3 + 1.2 * wave(t, .5), headY=10 + 5 * wave(t, 1.1), look=6 * wave(t, .35), lookY=9,
+                      squash=.008 * wave(t, 1.1))
+        elif self.state == "happy":
+            h, up = (q % .62) / .62, q < 1.86
+            go.update(happy=1, open=0, y=-70 * sin(math.pi * h) if up else 0,
+                      squash=(-.05 if h < .14 or h > .9 else .03) if up else .012 * wave(t, .5),
+                      tail=15 * wave(t, 1.7), headRot=4 * wave(t, .8))
+        elif self.state == "ask":
+            go.update(y=-34 if q % 2.4 < .32 else 0, headRot=-4 + 2.5 * wave(t, .5), headY=-12, tail=11 * wave(t, 1))
+        elif self.state == "snag":
+            go.update(headRot=5 + .8 * wave(t, .2), headY=26, lookY=8, look=0, squash=-.02, tail=2 * wave(t, .2) - 6)
+        elif self.state == "sleep":
+            go.update(shut=1, open=0, headRot=6 + 1.2 * wave(t, .16), headY=46 + 12 * wave(t, .16),
+                      squash=-.035 + .022 * wave(t, .16), tail=2 * wave(t, .16) - 4)
+        if go["open"] and t > self.blink:
+            go["open"] = 0
+            if t > self.blink + .1:
+                self.blink = t + (.22 if self.rand() < .2 else 2 + self.rand() * 3.4)
+        v = self.v
+        go["hair"] = -(v["headRot"] * .13) - v["headX"] * .02 - v["y"] * .016
+        for k, want in go.items():
+            a, b = ART["springs"][k]
+            v[k] += ((want - self.x[k]) * a - v[k] * b) * dt
+            self.x[k] += v[k] * dt
+
+    def fidget(self, go, h):
+        """Small habits while nothing is going on, one at a time."""
+        def arc(long):
+            return math.sin(math.pi * clamp(h / long, 0, 1)) ** 2
+        if self.t > self.next:
+            self.habit = ("shake", "stretch", "peer", "nod", "wink", "stomp")[math.floor(self.rand() * 6)]
+            self.began, h = self.t, 0
+            self.next = self.t + 5 + self.rand() * 5
+        if self.habit == "shake" and h < 1.1:  # shakes its fringe out
+            go["headRot"] += 12 * arc(1.1) * wave(h, 3.4)
+            go["gust"] = .7 * arc(1.1)
+        elif self.habit == "stretch":
+            e = arc(1.9)
+            go["headY"] -= 36 * e
+            go["squash"] += .05 * e
+            go["tail"] += 14 * e
+            if e > .35:
+                go["open"] = 0
+        elif self.habit == "peer":  # leans in to read your screen
+            e = arc(2.4)
+            go["headX"] += 28 * e
+            go["headRot"] += 6 * e
+            go["look"] += 14 * e
+            go["lean"] += 2 * e
+        elif self.habit == "nod" and h < 2.8:  # nods off, then snaps awake
+            k = h / 2.8
+            go["headY"] += 46 * k * k
+            go["headRot"] += 6 * k
+            go["open"] = clamp(1.15 - k, .2, 1)
+        elif self.habit == "wink" and h < .8:
+            go["wink"] = 1 if .15 < h < .5 else 0
+            go["headRot"] -= 6 * arc(.8)
+        elif self.habit == "stomp" and h < .9:
+            go["y"] = -30 * abs(math.sin(h / .45 * math.pi))
+
+    def pose(self):
+        """Every layer to draw, back to front: (name, matrix, opacity)."""
+        v, t, p = self.x, self.t, self.walk * TAU
+        flip, hop = at(755, 1640, 0, self.dir, 1), min(v["y"], 0) * (1 - v["gait"])
+        whole = mul(flip, at(755, 1650, 0, 1 - v["squash"] * .8, 1 + v["squash"], 0, hop))
+        body = mul(whole, at(700, 1450, v["lean"] * .55, 1, 1, 0, v["y"] - hop))
+        head = mul(body, at(860, 900, v["headRot"], 1, 1, v["headX"], v["headY"]))
+        joints = {"body": body, "head": head, "half": mul(body, at(700, 860, v["headRot"] * .4, 1, 1, 0, v["headY"] * .4)),
+                  "tail": mul(body, at(330, 1090, v["tail"])),
+                  "nose": mul(head, at(1190, 910, 0, 1, 1 - v["mouth"] * .05, v["look"] * .25, -v["mouth"] * 5)),
+                  "eyes": mul(head, at(1090, 760, 0, 1, 1, v["look"], v["lookY"])),
+                  "mouth": mul(head, at(1190, 955, 0, .55 + .45 * v["mouth"], clamp(v["mouth"], 0, 1.15), v["look"] * .25, 0))}
+        for i, (x, y, o, swing) in enumerate(((640, 1380, 0, 12), (1040, 1300, math.pi, 12), (440, 1220, math.pi, 9.5),
+                                              (810, 1240, 0, 9.5))):
+            joints[f"leg{i}"] = mul(whole, at(x, y, -math.sin(p + o) * swing * v["gait"], 1, 1, 0,
+                                              -max(0, math.cos(p + o)) * 30 * v["gait"]))
+        lift = 1 + v["y"] * .0016
+        out = [("shadow", mul(flip, at(755, 1640, 0, lift, lift)), clamp(1 + v["y"] * .004, .5, 1))]
+        for name, joint, x, y, wind, hang in ART["layers"]:
+            m = joints[joint]
+            if wind or hang:
+                drift = wave(t, .34, x * .006) + .45 * wave(t, .81, x * .011)
+                gust = v["gust"] * (1.1 + wave(t, 1.9, -x * .005))
+                m = mul(m, at(x, y, wind * .55 * (drift + gust * .9) + hang * v["hair"] * .9))
+            if name == "eyes":
+                o = clamp(v["open"], .07, 1.06)
+                wide = 1 + (1 - o) * .12
+                if v["happy"] <= .5 and v["shut"] <= .5:
+                    out += [("eyeL", mul(m, at(970, 787, 0, wide, max(.07, o * (1 - v["wink"])))), 1), ("eyeR", mul(m, at(1223, 715, 0, wide, o)), 1)]
+                continue
+            if (name == "eyesHappy" and v["happy"] <= .5) or (name == "mouth" and v["mouth"] < .06) \
+                    or (name == "eyesShut" and (v["shut"] <= .5 or v["happy"] > .5)):
+                continue
+            out.append((name, m, 1))
+        return out
 
 
-def dots(t, mood="idle", held=None):
-    """[(column, row, size, colour)] at time t, always the same dots in the same order.
-    Size is a share of one cell; 0 is hidden. held: a pose to draw in place of the mood's own."""
-    p, out, sin = held or pose(t, mood), [], math.sin
-    mouth, tilt = p["mouth"], p["tilt"]
+class Painter:
+    """Draws a Yak into a see-through picture. Works on small, already scaled layers, so a frame takes a few ms."""
 
-    def head(x, y):
-        return x + p["x"] - tilt * (y - 19), y + p["y"] + tilt * (x - 13)
+    def __init__(self, width):
+        from PIL import Image
+        self.width, self.k = width, width / WIDTH
+        self.size = (round(width * 1.36), round(width * 1.36))  # room for hops, the tail and the horns
+        self.foot = (self.size[0] / 2, self.size[1] - width * .09)
+        sheet = Image.open(WEB / "yak.webp").convert("RGBa")
+        z, self.parts = self.k / ART["k"], {}
+        for name, (x, y, w, h, ox, oy) in ART["parts"].items():
+            small = sheet.crop((x, y, x + w, y + h)).resize((max(1, round(w * z)), max(1, round(h * z))), Image.Resampling.BOX)
+            part = Image.new("RGBa", (small.width + 2, small.height + 2))  # an empty edge keeps turned edges smooth
+            part.paste(small, (1, 1))
+            # from this little picture to the drawing's own coordinates
+            sx, sy = w / small.width / ART["k"], h / small.height / ART["k"]
+            self.parts[name] = part, (sx, 0, 0, sy, ox / ART["k"] - sx, oy / ART["k"] - sy)
 
-    for x, y, c, part in CELLS:
-        size, color = 0.86, None
-        if part in "bf":
-            px = x + p["breath"] * (x - 20) * 0.012
-            py = y - p["breath"] * (28 - y) * 0.022
-            if part == "f":
-                px += (y - 20) * 0.09 * sin(t * 1.4 - x * 0.45)
-            if "0" < c < "6":  # light wandering through the fur
-                color = mix(c, chr(ord(c) + 1), 0.4 + 0.4 * sin(t * 0.7 - x * 0.33 - y * 0.21))
-        elif part == "t":
-            low = (y - 11) / 13
-            px = x + p["swish"] * 1.9 * low * low * sin(t * 1.7 - low * 1.3)
-            py = y - p["breath"] * 0.2
-        elif part == "k":
-            px, py = x, y
-        elif part in "lr":
-            far, lift = (6 - x if part == "l" else x - 20), p["left" if part == "l" else "right"]
-            px, py = head(x, y - lift * far * 0.38)
-        elif part == "c":
-            px, py = head(x + 0.05 * (y - 6) * sin(t * 1.3 - x * 0.5), y)
-            if c < "6":
-                color = mix(c, chr(ord(c) + 1), 0.3 + 0.3 * sin(t * 0.7 - x * 0.33))
-        elif part == "j":
-            px, py = head(x + p["chew"] * 0.55, y + mouth * 2.3)
-            if y > 23:  # the beard trails the jaw
-                px += (y - 23) * 0.14 * sin(t * 1.6 - y * 0.6)
-        elif part == "x":
-            for i in (2, 1, 0) if y == 21 else (0,):  # stacked while shut, spread down as the jaw drops
-                px, py = head(x + p["chew"] * 0.4, y + mouth * 1.05 * i)
-                if abs(x - 13) > 3 and y == 21:  # cheeks
-                    color = ART["colors"]["M"]
-                else:
-                    color = mix("x", "tongue" if mouth > 0.3 and i == 2 and abs(x - 13) < 3 else "mouth", mouth * 3)
-                out.append((px, py, size, color))
-            continue
-        else:
-            px, py = head(x, y)
-            if part in "eE":
-                column, row = x - (8.5 if part == "e" else 17.5), y - 13
-                shut = p["lid"] * 3 - row
-                pupil = 1.5 - max(abs(column - p["look_x"]), abs(row - 1.3 - p["look_y"]))
-                if shut >= 0.5:
-                    color = mix("lid", "pupil", 0.75 if row == 2 else 0)  # a shut eye keeps its lash line
-                else:
-                    color = mix("e", "pupil", pupil * 2 - 0.4)
-        out.append((px, py, size, color or ART["colors"][c]))
-
-    for x, y in GRASS:
-        px, py = head(8.2 + x + p["chew"] * 0.4, 21.2 + y - x * 0.18 * sin(t * 1.1 + p["chew"]))
-        out.append((px, py, 0.62 * p["grass"], ART["colors"]["grass"]))
-    for ring in range(3):  # sound coming in at the raised ear
-        near = max(0, sin(t * 5 + ring * 1.1))
-        for k in range(-2 - ring, 3 + ring):
-            a = k * 0.27 / (1 + ring * 0.25)
-            r = 2 + ring * 1.4
-            out.append((0.2 - r * math.cos(a), 12.6 + r * sin(a), p["hear"] * (0.25 + 0.5 * near),
-                        ART["colors"]["glow"]))
-    for i in range(3):  # a thought, one dot after another
-        up = max(0, sin(t * 3.2 - i * 0.9))
-        for x, y in ((0, 0), (1, 0), (0, 1), (1, 1)):
-            out.append((8.8 + i * 3.4 + x, 0.4 - 1.1 * up + y, p["think"] * (0.6 + 0.3 * up),
-                        mix("m", "glow", up)))
-    return out
+    def paint(self, yak):
+        """A premultiplied RGBa picture."""
+        from PIL import Image, ImageChops
+        out, k = Image.new("RGBa", self.size), self.k
+        place = (k, 0, 0, k, self.foot[0] - FEET[0] * k, self.foot[1] - FEET[1] * k)
+        for name, matrix, opacity in yak.pose():
+            part, own = self.parts[name]
+            a, b, c, d, e, f = mul(place, mul(matrix, own))
+            w, h = part.size
+            xs, ys = zip(*((a * x + c * y + e, b * x + d * y + f) for x in (0, w) for y in (0, h)))
+            box = (max(0, math.floor(min(xs))), max(0, math.floor(min(ys))),
+                   min(self.size[0], math.ceil(max(xs))), min(self.size[1], math.ceil(max(ys))))
+            det = a * d - b * c
+            if box[0] >= box[2] or box[1] >= box[3] or abs(det) < 1e-6:
+                continue
+            ia, ib, ic, id_ = d / det, -c / det, -b / det, a / det
+            ox, oy = box[0] - e, box[1] - f
+            piece = part.transform((box[2] - box[0], box[3] - box[1]), Image.Transform.AFFINE,
+                                   (ia, ib, ia * ox + ib * oy, ic, id_, ic * ox + id_ * oy), Image.Resampling.BILINEAR)
+            if opacity < 1:
+                piece = piece.point(lambda v: round(v * opacity))
+            under = out.crop(box)
+            under.paste((0, 0, 0, 0), (0, 0, *under.size), piece.split()[3])
+            out.paste(ImageChops.add(under, piece), box[:2])
+        return out
 
 
 def names(listing):
@@ -170,6 +244,22 @@ def names(listing):
     return out
 
 
+# Always the plain fact first, then the yak's opinion of it.
+LINES = {"waiting": ("needs your OK. I'd decide, but I have hooves.", "needs your OK. No rush. I'm a yak, I invented no rush.",
+                     "needs your OK. One click, then back to being mysterious.", "needs your OK. It asked nicely, for a machine."),
+         "error": ("hit a snag. Not my best work. Have a look with me?", "hit a snag. It happens to the best of us, and also to this.",
+                   "hit a snag. I looked at it sternly. It didn't help.", "hit a snag. Deep breath, then the error."),
+         "done": ("is done. Checked, too. I'm thorough like that.", "is done. I'd high-five you, but, hooves.",
+                  "is done. You may pretend it was easy.", "is done. Go on, have a look. I'll wait here looking casual.")}
+turn = {}
+
+
+def line(status, title):
+    """The next line for this kind of news, so it never says the same thing twice running."""
+    turn[status] = turn.get(status, -1) + 1
+    return f"{title} {LINES[status][turn[status] % len(LINES[status])]}"
+
+
 def news(before, after):
     """Lines to say after statuses change, most pressing first. before and after map session title to status."""
     waiting, failed, done = [], [], []
@@ -177,9 +267,15 @@ def news(before, after):
         if status == before.get(title, status):
             continue
         if status == "waiting":
-            waiting.append(f"{title} needs your OK, whenever you're ready.")
+            waiting.append(line("waiting", title))
         elif status == "error":
-            failed.append(f"{title} hit a snag. Worth a look.")
+            failed.append(line("error", title))
         elif status == "done" and before[title] == "working":
-            done.append(f"{title} is done. Nice and easy.")
+            done.append(line("done", title))
     return waiting + failed + done
+
+
+def feeling(before, after):
+    """How the yak takes those changes: ask (someone needs you), snag, happy, or None."""
+    changed = {status for title, status in after.items() if title in before and status != before[title]}
+    return "ask" if "waiting" in changed else "snag" if "error" in changed else "happy" if "done" in changed else None

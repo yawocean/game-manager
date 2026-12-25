@@ -1,12 +1,11 @@
 """Above every window, click-through: the yak pet with a speech bubble, and one labelled cursor per
-busy agent. The cursors show activity; agents do not move the real mouse. The pet speaks up on its
+busy agent. The yak and its bubble have windows of their own, for smooth edges. The cursors show activity; agents do not move the real mouse. The pet speaks up on its
 own only while you are in another window."""
 import math, queue, time
 
-from . import config, ink, pet, scheduler
+from . import bubble, config, ink, layered, pet, scheduler
 
 CLEAR = "#010203"  # this colour is see-through
-CELL = 7  # pixels between the yak's dots
 COLORS = ("#4c9dff", "#35d07f", "#ffb020", "#c084fc", "#f87171", "#22d3ee")
 
 
@@ -41,6 +40,7 @@ class Overlay:
         style = user32.GetWindowLongW(hwnd, -20) | 0x80000 | 0x20 | 0x80 | 0x08000000
         user32.SetWindowLongW(hwnd, -20, style)
         self.rows, self.read_at = [], 0
+        self.meet(layered.Window(), layered.Window(), layered.work_area())
         self.clicked = clicked
         if clicked is not None:
             self.talk_button()
@@ -70,7 +70,15 @@ class Overlay:
         else:
             self.clicked.set()
         self.button.itemconfigure(self.dot, fill="#ee5d6c" if self.clicked.is_set() else "#2a1a3d")
-        self.pose, self.shown, self.said = None, [], None
+
+    def meet(self, pet_window, bubble_window, area):
+        """Bring in the yak: about 200 pixels wide on a 1080p screen, in the bottom right corner."""
+        self.scale = max(0.7, min(2.2, self.h / 1080))
+        self.yak, self.painter = pet.Yak(int(time.time()) % 9999 + 1), pet.Painter(round(200 * self.scale))
+        self.yak.dir = -1  # towards the middle of the screen
+        self.pet_window, self.bubble_window, self.area = pet_window, bubble_window, area
+        self.last, self.busy_at, self.feeling, self.feel_until = time.time(), time.time(), None, 0
+        self.alpha, self.pop, self.pop_v, self.words = 1.0, 0.0, 0.0, None
 
     def post(self, **change):
         """Safe from any thread."""
@@ -88,48 +96,58 @@ class Overlay:
         now = pet.names(self.app.store.listing())
         before = {now[i][0]: status for i, (_, status) in self.seen.items() if i in now}
         lines, self.seen = pet.news(before, dict(now.values())), now
+        feeling = pet.feeling(before, dict(now.values()))
+        if feeling:
+            self.feeling, self.feel_until = feeling, time.time() + (4 if feeling == "happy" else 8)
         if lines and not self.state["listening"] and not self.in_yak():
-            line = " ".join(lines[:3])
+            line = " ".join(lines[:2])
             self.post(heard="", reply=line)
             self.say(line)
 
-    def yak(self, now, mood):
-        """Move the yak's dots. Each is made once; after that only what changed is touched."""
-        c, x0, y0 = self.canvas, self.w - CELL * (pet.WIDTH + 2), self.h - CELL * pet.HEIGHT - 60
-        self.pose = pet.ease(self.pose, pet.pose(now, mood))
-        for i, (x, y, size, color) in enumerate(pet.dots(now, held=self.pose)):
-            half = round(size * CELL - 1) / 2 if size > 0.15 else 0
-            left, top = round(x0 + x * CELL - half), round(y0 + y * CELL - half)
-            box = (left, top, left + 2 * half, top + 2 * half) if half else (-9, -9, -9, -9)
-            if i == len(self.shown):
-                self.shown.append((c.create_oval(box, fill=color, outline=color), box, color))
-                continue
-            item, old_box, old_color = self.shown[i]
-            if box != old_box:
-                c.coords(item, *box)
-            if color != old_color:
-                c.itemconfig(item, fill=color, outline=color)
-            self.shown[i] = (item, box, color)
+    def state_of(self, now):
+        """What the yak should be doing, from what is going on."""
+        s = self.state
+        busy = ("listen" if s["listening"] else "talk" if now < self.talk_until
+                else "think" if s["heard"] and not s["reply"] and now < s["until"]
+                else self.feeling if now < self.feel_until
+                else "work" if any(state in ("working", "running") for _, state in self.rows) else None)
+        if busy:
+            self.busy_at = now
+        return busy or ("sleep" if now - self.busy_at > 240 else "idle")
 
-    def bubble(self, said):
-        c, self.said = self.canvas, said
-        c.delete("bubble")
-        if not said:
-            return
-        right, middle = self.w - CELL * (pet.WIDTH + 2) - 62, self.h - CELL * pet.HEIGHT + 10
-        text = c.create_text(right, middle, text=said, anchor="e", width=400, fill="#fff3e2",
-                             font=("Segoe UI", 12), tags="bubble")
-        x0, y0, x1, y1 = c.bbox(text)
-        x0, y0, x1, y1 = x0 - 16, y0 - 11, x1 + 16, y1 + 11
-        points = []  # a doubled point keeps the sides straight; a single one is rounded off
-        for x, y, ax, ay, bx, by in ((x0, y0, 0, 14, 14, 0), (x1, y0, -14, 0, 0, 14),
-                                     (x1, y1, 0, -14, -14, 0), (x0, y1, 14, 0, 0, -14)):
-            points += [x + ax, y + ay] * 2 + [x, y] + [x + bx, y + by] * 2
-        look = {"fill": "#2b1329", "outline": "#c65c34", "tags": "bubble"}
-        c.tag_lower(c.create_polygon(points, smooth=True, **look), text)
-        # dots leading to the yak; while it listens, the sound waves are there instead
-        for x, r in () if self.state["listening"] else ((x1 + 9, 4), (x1 + 19, 2.5)):
-            c.create_oval(x - r, middle - r, x + r, middle + r, **look)
+    def paint_yak(self, now):
+        step, self.last = min(0.1, now - self.last), now
+        self.yak.set(self.state_of(now))
+        self.yak.step(step)
+        (w, h), (_, _, right, bottom) = self.painter.size, self.area
+        x, y = right - w + round(14 * self.scale), bottom - h
+        px, py = self.root.winfo_pointerxy()
+        near = x < px < x + w and y < py < y + h
+        self.alpha += ((0.22 if near else 1) - self.alpha) * min(1, step * 10)  # fades while you work under it
+        self.pet_window.show(self.painter.paint(self.yak), x, y, self.alpha)
+
+    def paint_bubble(self, now, step):
+        s = self.state
+        kind = "listening" if s["listening"] else None
+        if not kind and now < max(s["until"], self.talk_until):
+            kind = "reply" if s["reply"] else "thinking" if s["heard"] else None
+        if kind:
+            self.words = kind, s["reply"], s["heard"]
+        # a spring: it pops up a little past its size, then settles
+        for _ in range(4):
+            self.pop_v += ((1 if kind else 0) - self.pop) * 420 * step / 4 - self.pop_v * min(1, 30 * step / 4)
+            self.pop += self.pop_v * step / 4
+        if not self.words or (not kind and self.pop < 0.02):
+            self.words = None
+            return self.bubble_window.hide()
+        picture = bubble.draw(*self.words, now, self.scale)
+        size = 0.86 + 0.14 * self.pop
+        if abs(size - 1) > 0.004:
+            picture = picture.resize((round(picture.width * size), round(picture.height * size)))
+        pad, (_, _, right, bottom) = bubble.PAD * self.scale * size, self.area
+        x = right - 20 * self.scale - picture.width + pad
+        y = bottom - 246 * self.scale - picture.height + pad + 14 * self.scale * (1 - self.pop)
+        self.bubble_window.show(picture, x, max(y, self.area[1]), min(1, max(0, self.pop)))
 
     def draw(self):
         while not self.events.empty():
@@ -147,14 +165,9 @@ class Overlay:
             self.rows, self.read_at = agents(self.app), now
             self.watch()
         c, s = self.canvas, self.state
-        mood = ("listening" if s["listening"] else "talking" if now < self.talk_until
-                else "thinking" if s["heard"] and not s["reply"] else "idle")
-        self.yak(now, mood)
-        said = ""
-        if s["listening"] or now < max(s["until"], self.talk_until):
-            said = "Listening…" if s["listening"] else s["reply"][-220:] or s["heard"][:120]
-        if said != self.said:
-            self.bubble(said)
+        step = min(0.1, now - self.last)
+        self.paint_yak(now)
+        self.paint_bubble(now, step)
         c.delete("agent")
         c.delete("me")
         if s["listening"] or now < self.talk_until:  # Yak's own cursor, beside yours
@@ -172,7 +185,7 @@ class Overlay:
             text = c.create_text(x + 24, y + 22, text=f"{label[:28]} · {state}", anchor="w", fill="white",
                                  font=("Segoe UI", 9), tags="agent")
             c.tag_lower(c.create_rectangle(c.bbox(text), fill="#1b1d25", outline=color, tags="agent"), text)
-        self.root.after(33, self.draw)
+        self.root.after(max(5, 33 - round((time.time() - now) * 1000)), self.draw)
 
     def run(self):
         self.draw()
