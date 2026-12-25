@@ -100,6 +100,14 @@ Yak still requires the Blender checks in `gm.toml`; other projects have no proof
 version you read (it does not block running it), Send back goes to the Lead, Kill moves the file to
 `.gm/trash`.
 
+## Pass gates
+
+`python -m gm --repo <project> gate roblox` (selene, stylua, rojo build) or `gate add "pytest -q"`.
+Workers are told the commands, and the combined result is run on a clean copy; any failure, missing
+tool or timeout blocks it. Passing work outside `assets/` is not merged for you. In a gated project
+workers get no MCP servers, so changes arrive as files. The Lead keeps MCP, and what it does there is
+not gated.
+
 ## Apps over MCP (Roblox Studio, Blender, ...)
 
 Add a server once with `claude mcp add --scope user <name> -- <command>`; the Lead and workers connect

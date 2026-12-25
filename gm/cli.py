@@ -54,6 +54,8 @@ def main(argv=None):
         a("--voice", action="store_true", help="talk button, hold-to-talk and overlay (Windows)"))
     cmd("shortcut", "put a Yak icon on the Windows desktop")
     cmd("font", "get SF Mono from Apple, or use a file you have: font [path.otf]", a("file", nargs="?"))
+    cmd("gate", "checks work must pass here: gate [list|clear|roblox|add \"command\"]",
+        a("what", nargs="?", default="list", choices=["list", "clear", "roblox", "add"]), a("command_line", nargs="?"))
     cmd("mcp", "apps the Lead and workers may use: mcp [on|off]", a("mode", nargs="?", choices=["on", "off"]))
     cmd("pointer", "may Yak borrow your pointer when nothing else works: pointer borrow|own", a("mode", choices=["borrow", "own"]))
     cmd("voice", "list Yak's voices, or pick one: voice en_GB-alan-medium",
@@ -87,6 +89,16 @@ def main(argv=None):
         if args.cmd == "app":
             return desktop.serve(args.repo, args.voice)
         print(desktop.shortcut(args.repo))
+        return 0
+    if args.cmd == "gate":
+        from . import gates
+        now = gates.commands(args.repo)
+        if args.what == "add" and not args.command_line:
+            raise SystemExit('give the command: gate add "pytest -q"')
+        if args.what != "list":
+            now = [] if args.what == "clear" else gates.PRESETS["roblox"] if args.what == "roblox" else [*now, args.command_line]
+            gates.save(args.repo, now)
+        show({"gates": now})
         return 0
     if args.cmd == "mcp":
         from . import mcp

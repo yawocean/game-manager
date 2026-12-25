@@ -23,10 +23,14 @@ def main():
     def progress(_, tool, args):
         pool.emit("tool", tool=tool, target=str(args.get("file_path") or args.get("command") or "")[:120])
 
+    wanted = brief.get("pass_gates") or []
+    if wanted:
+        prompt += "\nYour work is rejected unless all of these pass. Run them and fix what fails:\n" + "\n".join(wanted)
     r = claude.run(prompt, cwd=".", model=role["id"], effort=role["effort"], system=SYSTEM,
                    tools=("Read", "Write", "Edit", "Glob", "Grep", "Bash"),
-                   allowed=("Read", "Glob", "Grep", f"Bash({prefix}:*)", "Bash(rm -r scratch:*)"),
-                   on_event=progress, skills=True, connect=True, ledger=cfg.state / "usage.jsonl", role=brief["role"])
+                   allowed=("Read", "Glob", "Grep", f"Bash({prefix}:*)", "Bash(rm -r scratch:*)", *(f"Bash({c})" for c in wanted)),
+                   on_event=progress, skills=True, connect=not wanted,  # gated work goes through files, not live app edits
+                   ledger=cfg.state / "usage.jsonl", role=brief["role"])
     print(r.text or r.error)
     return 0 if r.ok else 1
 

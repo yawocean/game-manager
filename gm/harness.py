@@ -2,7 +2,7 @@
 import contextlib, json, re, shutil, sys, tempfile, time
 from pathlib import Path
 
-from . import brain, claude, config, contracts, evidence, improve, incidents, merge, pool, scheduler
+from . import gates, brain, claude, config, contracts, evidence, improve, incidents, merge, pool, scheduler
 from . import worktrees
 from .util import git, read_json, write_json
 
@@ -148,6 +148,16 @@ class Harness:
         except RuntimeError as e:
             self.say(f"cannot integrate: {e}")
             return "failed"
+        if gates.commands(self.cfg.repo):
+            self.say("running your pass gates…")
+            failed = gates.check(self.cfg.repo, cand["candidate"])
+            if failed:
+                improve.capture(self.cfg, "gate", job, failed[0][:400])
+                self.say("blocked by pass gates:\n" + "\n".join(failed)[-1500:])
+                return "blocked"
+            if not any(p.startswith("assets/") for t in tasks for p in t.owned_paths):
+                self.say(f"pass gates passed. Not merged: the work is in commit {cand['candidate'][:12]} for you to merge.")
+                return "eligible"
         self.say("proving the combined commit…")
         packet = evidence.produce(self.cfg, job, recipe, base, cand["candidate"])
         scope = [p for t in tasks for p in t.owned_paths]

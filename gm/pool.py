@@ -6,7 +6,7 @@ import json, os, shutil, subprocess, sys, time
 from pathlib import Path
 
 from . import osproc
-from . import improve, worktrees
+from . import gates, improve, worktrees
 from .config import TOOL_ROOT
 from .util import atomic_write, export_tree, file_digest, git, under, write_json
 
@@ -32,7 +32,8 @@ class Guest:
         self.artifacts.mkdir()
         (self.root / "home").mkdir()
         write_json(self.root / "brief.json",
-                   {**task.__dict__, "known_pitfalls": improve.pitfalls(cfg.repo)})
+                   {**task.__dict__, "known_pitfalls": improve.pitfalls(cfg.repo),
+                    "pass_gates": gates.commands(cfg.repo)})
 
     def env(self):
         names = ("PATH", "LANG", "GM_MODEL_CALLS", *(WINDOWS_VARS if osproc.WINDOWS else ()))
