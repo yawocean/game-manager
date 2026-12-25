@@ -25,7 +25,7 @@ async function codeView(body) {
   });
   body.append(
     table('Scripts', ['File', 'Review', 'Size', 'Changed', ''], d.files.map(f => [
-      btn(f.path, () => open(f.path)), dot(f.state === 'approved' ? 'done' : f.state), `${f.kb} KB`, ago(f.when),
+      btn(f.path, () => open(f.path)), h('span', {class: 'tag ' + (f.state === 'approved' ? 'good' : f.state === 'new' ? '' : 'busy')}, f.state), `${f.kb} KB`, ago(f.when),
       h('div', {class: 'acts'}, btn('Approve', safe(async () => { await act('code_approve', {...q, path: f.path}); again(); })),
         btn('Send back', sendBack(f.path)),
         btn('Kill', confirmKill(`Kill ${f.path}? It moves to the trash folder in .gm.`, async () => { const r = await act('code_kill', {...q, path: f.path}); toast(`Moved to ${r.trash}`); }), {class: 'danger'}))]),
