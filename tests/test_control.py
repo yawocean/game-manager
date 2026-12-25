@@ -158,12 +158,14 @@ def test_open_and_click_by_name_need_no_model():
     assert control.named("click the big red one in the corner") is None
 
 
-def test_sf_mono_is_unpacked_from_nested_archives(tmp_path, monkeypatch):
+@pytest.mark.parametrize("face", ["SFMono-Regular.otf", "SF-Mono-Regular.otf"])  # the second is Apple's name
+def test_sf_mono_is_unpacked_from_nested_archives(tmp_path, monkeypatch, face):
     from pathlib import Path
     from gm import fonts
     monkeypatch.setenv("GM_HOME", str(tmp_path))
     monkeypatch.setattr(fonts, "seven_zip", lambda: "7z")
-    layers = {"SF-Mono.dmg": "SF Mono.pkg", "SF Mono.pkg": "Payload~", "Payload~": "SFMono-Regular.otf"}
+    monkeypatch.setattr(fonts, "install_for_user", lambda folder: None)  # never the real user's fonts
+    layers = {"SF-Mono.dmg": "SF Mono.pkg", "SF Mono.pkg": "Payload~", "Payload~": face}
 
     def run(argv, **_):
         out = Path(argv[3][2:])

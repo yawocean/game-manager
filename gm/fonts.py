@@ -32,7 +32,9 @@ def unpack(image, work, run):
             if p.is_file() and p not in done and p.name.lower().endswith(ARCHIVES):
                 done.add(p)
                 queue.append(p)
-    return {p.name: p for p in Path(work).rglob("*.otf") if p.name.startswith(("SFMono", "SF-Mono"))}
+    # Apple's own files are SF-Mono-Regular.otf; other copies are SFMono-Regular.otf
+    return {p.name.replace("SF-Mono-", "SFMono-"): p for p in Path(work).rglob("*.otf")
+            if p.name.startswith(("SFMono", "SF-Mono"))}
 
 
 def keep(found):
@@ -55,7 +57,9 @@ def install_for_user(folder):
     target = Path(os.environ["LOCALAPPDATA"]) / "Microsoft" / "Windows" / "Fonts"
     target.mkdir(parents=True, exist_ok=True)
     with winreg.CreateKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows NT\CurrentVersion\Fonts") as key:
-        for f in folder.glob("SF*.otf"):
+        for f in folder.glob("*.otf"):
+            if not f.name.startswith("SF"):  # sfmono.otf is our own copy of Regular, not another face
+                continue
             shutil.copy(f, target / f.name)
             winreg.SetValueEx(key, f"{f.stem} (OpenType)", 0, winreg.REG_SZ, str(target / f.name))
 
