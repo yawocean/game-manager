@@ -6,7 +6,7 @@ const ago = t => { const s = Date.now() / 1000 - t; return s < 90 ? 'just now' :
 // one meter, pointed at whatever the two dropdowns say; the choice is remembered
 const METER = {
   all: ['Everything', () => ['all tasks']],
-  game: ['A game', t => t.games],
+  game: ['A project', t => t.games],
   bot: ['A kind of bot', t => [t.bot]],
   worker: ['One bot', t => [`${t.job} / ${t.id}`]],
   job: ['A job', t => [t.job]],
@@ -122,7 +122,7 @@ function meter(tasks, usage) {
     charts.replaceChildren(
       chart('Where the selected tasks stand', donut(counts, mine.length)),
       chart('Tasks planned, last 14 days (selection)', days(mine)),
-      chart('Progress by game', rows(tasks, t => t.games)),
+      chart('Progress by project', rows(tasks, t => t.games)),
       chart('Progress by kind of bot', rows(tasks, t => [t.bot])),
       chart('Tokens used by role', tokens(usage)));
   }
@@ -159,8 +159,8 @@ async function dashboardView(body) {
   body.append(
     ...meter(d.meter, d.usage),
     h('div', {class: 'tiles'}, Object.entries(d.metrics).map(([k, v]) => h('div', {class: 'tile'}, h('strong', {}, Number(v) === v ? v.toLocaleString() : v), h('span', {}, k)))),
-    table('Your games', ['Game', 'Tasks done', 'Asset files', 'Size', 'Brain pages'],
-      d.games.map(g => [btn(g.game, () => go('session', g.session)), `${g.done}/${g.tasks}`, String(g.assets), `${g.kb.toLocaleString()} KB`, String(g.brain_pages)]), 'No games yet.'),
+    table('Your projects', ['Project', 'Tasks done', 'Asset files', 'Size', 'Brain pages'],
+      d.games.map(g => [btn(g.game, () => go('session', g.session)), `${g.done}/${g.tasks}`, String(g.assets), `${g.kb.toLocaleString()} KB`, String(g.brain_pages)]), 'No projects yet.'),
     table('What just happened', ['Who', 'Status', 'Last asked', 'Latest', ''],
       d.workers.map(w => [h('div', {}, h('strong', {}, (w.side ? '↳ ' : '') + w.title), h('div', {class: 'sub'}, ago(w.updated))), dot(w.status), w.asked || '—', w.summary || '—',
         h('div', {class: 'acts'}, ibtn('chat', 'Open', () => go('session', w.session)), btn('Re-prompt', safe(() => reprompt(w.session))),

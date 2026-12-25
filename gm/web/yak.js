@@ -5,7 +5,7 @@ class Yak {
     this.art = art; this.t = 0; this.walk = 0; this.state = 'idle'; this.since = 0; this.seed = seed; this.dir = 1;
     this.blink = 2; this.glance = 3; this.flick = 2.5; this.breeze = 4; this.gx = 0; this.habit = ''; this.began = 0; this.next = 5; this.s = {};
     // yaw: where it faces, 0 at you, 90 right, 180 away; it turns through a drawing for each side. shape: a pose's own view
-    this.yaw = 45; this.spin = 0; this.shape = ''; this.to = ''; this.fold = 0;
+    this.yaw = 45; this.spin = 0; this.shape = ''; this.to = ''; this.fold = 0; this.face = null;  // face: an exact way to look, for the Floor
     for (const k in art.springs) this.s[k] = {x: k === 'open' ? 1 : 0, v: 0};
   }
   rand() { this.seed = (this.seed * 16807) % 2147483647; return this.seed / 2147483647; }
@@ -49,7 +49,7 @@ class Yak {
   turn(go, dt) {
     const {views} = this.art, {clamp} = Yak;
     let want = {sleep: 'L', work: 'W', idle: this.since % 60 > 14 ? 'T' : ''}[this.state] || ''; if (!views[want]) want = '';
-    const aim = this.state === 'walk' ? 78 : this.shape || want ? views[this.shape || want].yaw : 45, off = this.dir * aim - this.yaw;
+    const aim = this.state === 'walk' ? 78 : this.shape || want ? views[this.shape || want].yaw : 45, off = this.face === null || this.shape ? this.dir * aim - this.yaw : ((this.face - this.yaw) % 360 + 540) % 360 - 180;
     if (this.shape !== want && !this.fold && Math.abs(off) < 6) {
       const same = this.shape && want && views[this.shape].yaw === views[want].yaw;
       this.to = same || !this.shape ? want : ''; this.fold = dt;

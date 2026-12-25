@@ -15,6 +15,7 @@ const ICONS = {
   diff: 'M12 4v8M8 8h8M8 18h8', term: 'm5 7 5 5-5 5M12 18h7', brain: 'M6 7h.01M18 8h.01M11 17h.01M6 7l12 1M6 7l5 10M18 8l-7 9',
   proof: 'M12 3 4 6v6c0 5 8 9 8 9s8-4 8-9V6Zm-3 9 2 2 4-4', send: 'M12 19V5m-6 6 6-6 6 6', stop: 'M7 7h10v10H7Z', pause: 'M9 6v12M15 6v12',
   play: 'm8 5 11 7-11 7Z', clip: 'm20 11-8 8a5 5 0 0 1-7-7l8-8a3.500 3.500 0 0 1 5 5l-8 8a2 2 0 0 1-3-3l7-7', slash: 'M5 4h14v16H5ZM14 8l-4 8',
+  floor: 'M12 3 21 8l-9 5-9-5ZM3 8v7l9 5 9-5V8M12 13v7',
   close: 'M6 6l12 12M18 6 6 18', reload: 'M19 12a7 7 0 1 1-2-5l2 2m0-5v5h-5', trash: 'M5 7h14M10 7V4h4v3m-7 0 1 13h8l1-13'
 };
 function icon(name) {
@@ -121,7 +122,7 @@ async function refresh() {
   renderSidebar(); updateStatusbar(); syncPane();
 }
 async function newSession(path = repo()) {
-  const v = await form('New game session', [{name: 'game', label: 'Which game? Each session is one game, with its own brain.', placeholder: 'e.g. Tundra Run', required: true}], 'Create');
+  const v = await form('New project', [{name: 'game', label: 'Which project? Each session is one project, with its own brain.', placeholder: 'e.g. Tundra Run, or Portfolio site', required: true}], 'Create');
   if (!v?.game.trim()) return false;
   const {id} = await act('new_session', {repo: path, game: v.game}); await refresh(); go('session', id); $('#prompt')?.focus(); return true;
 }
@@ -187,7 +188,7 @@ function renderSidebar(force) {
       h('span', {class: 'spacer'}),
       h('div', {class: 'seg'}, h('span', {class: 'thumb'}), ibtn('chat', 'Chat', () => setMode('chat')), ibtn('code', 'Code', () => setMode('code')))),
     h('nav', {class: 'nav'}, nav('New', 'plus', 'new'), nav('Search', 'search', 'search'), nav('Scheduled', 'clock', 'scheduled', b.schedules.length || 0),
-      nav('Dashboard', 'proof', 'dashboard'), nav('Loops', 'brain', 'loops'), nav('Your library', 'library', 'library'), nav('Plugins & skills', 'plug', 'plugins'),
+      nav('Dashboard', 'proof', 'dashboard'), nav('Floor', 'floor', 'floor'), nav('Loops', 'brain', 'loops'), nav('Your library', 'library', 'library'), nav('Plugins & skills', 'plug', 'plugins'),
       btn([icon('more'), 'More', b.failures ? h('span', {class: 'badge hot'}, String(b.failures)) : null], e => menu(e.currentTarget, [
         {label: 'Usage, jobs & failures', icon: 'proof', hint: b.failures ? b.failures + ' open' : '', run: () => go('status')},
         {label: 'Fix open failures', disabled: !b.failures, run: () => { go('session'); return send('/improve'); }},
@@ -218,8 +219,8 @@ function header(title) {
     paneBtn('terminal', 'term', 'Terminal'), paneBtn('brain', 'brain', 'Second brain'), paneBtn('proof', 'proof', 'Proof'));
 }
 function renderMain() {
-  const views = {loops: body => loopsView(body), dashboard: body => dashboardView(body), session: sessionView, search: searchView, scheduled: scheduledView, library: libraryView, plugins: pluginsView, status: statusView, shortcuts: shortcutsView};
-  const titles = {loops: 'Loops', dashboard: 'Dashboard', session: current()?.title || 'New session', search: 'Search', scheduled: 'Scheduled tasks', library: 'Your library', plugins: 'Plugins & skills', status: 'Usage, jobs & failures', shortcuts: 'Keyboard shortcuts'};
+  const views = {floor: body => floorView(body), loops: body => loopsView(body), dashboard: body => dashboardView(body), session: sessionView, search: searchView, scheduled: scheduledView, library: libraryView, plugins: pluginsView, status: statusView, shortcuts: shortcutsView};
+  const titles = {floor: 'Floor', loops: 'Loops', dashboard: 'Dashboard', session: current()?.title || 'New session', search: 'Search', scheduled: 'Scheduled tasks', library: 'Your library', plugins: 'Plugins & skills', status: 'Usage, jobs & failures', shortcuts: 'Keyboard shortcuts'};
   const body = h('div', {class: 'col'});
   syncPane();
   $('#main').replaceChildren(header(titles[S.view]), h('div', {class: 'scroll', id: 'scroll'}, body));
@@ -368,7 +369,7 @@ function scheduledView(body) {
     const v = await form(t.id ? 'Edit task' : 'New scheduled task', [
       {name: 'title', label: 'Name', value: t.title, required: true}, {name: 'prompt', label: 'What should Yak do?', area: true, value: t.prompt},
       {name: 'repo', label: 'Repository', options: S.boot.repos.map(r => [r.path, r.name]), value: t.repo || repo()},
-      {name: 'game', label: 'Game', options: [['', 'No game (whole project)'], ...[...new Set(sessions().map(s => s.game).filter(Boolean))].map(g => [g, g])], value: t.game || ''},
+      {name: 'game', label: 'Project', options: [['', 'No project (whole folder)'], ...[...new Set(sessions().map(s => s.game).filter(Boolean))].map(g => [g, g])], value: t.game || ''},
       {name: 'kind', label: 'Schedule', options: [['daily', 'Every day at a time'], ['every', 'Every N minutes']], value: t.kind},
       {name: 'at', label: 'Time (daily)', type: 'time', value: t.at || '08:47'}, {name: 'minutes', label: 'Minutes (interval)', type: 'number', min: 5, value: t.minutes || 60},
       {name: 'auto', label: 'Plans', options: [['no', 'Wait for my OK'], ['yes', 'Run without asking (merge still asks)']], value: t.auto ? 'yes' : 'no'}]);

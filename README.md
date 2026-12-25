@@ -25,6 +25,13 @@ files, changes, terminal, second-brain graph, proof. The bottom bar picks repo, 
 effort and auto-run. Your Claude Code skills and plugins load into the Lead and workers, which also
 loads your user settings and their hooks; an API key set there would override the subscription.
 
+**Floor** (sidebar) shows the same work as an office: one room per game, one tiny yak per session, side
+chat and worker, the Lead in its own office. A yak walks to the shelf, terminal, web portal or board its
+last logged tool belongs to, waits at the mailbox when it needs you, and goes home when it is done or
+fired. Click one for its latest words, a message, its work, stop or fire. It only shows what sessions,
+plans and the scheduler recorded, and makes no model calls. Drag to move, scroll
+to zoom, or use the room buttons; rooms with nothing going on have their lights down.
+
 Each new session asks which game it is for: one session per game per repo, with its own brain under
 `brain/brains/<game>/`, and the engine rejects plans that write outside `assets/<game>/` (or
 `recipes/`). A repo can hold several brains; none is visible to another repo. The Lead is told not

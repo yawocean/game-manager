@@ -4,7 +4,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from . import brain, claude, config, dashboard, improve, loops, merge, scheduler, side, skills
+from . import brain, claude, config, dashboard, floor, improve, loops, merge, scheduler, side, skills
 from . import appstate
 from .appstate import Schedules, Store
 from .browser import Browser, normalize
@@ -151,6 +151,8 @@ class App:
             return {"loops": loops.load(repo())}
         if path == "/api/dashboard":
             return dashboard.build(self.store, self.schedules, repo())
+        if path == "/api/floor":
+            return floor.build(self.store, repo())
         if path == "/api/state":
             c = cfg()
             return {"jobs": scheduler.from_config(c).snapshot()["jobs"], "usage": claude.usage(c.state),
@@ -301,7 +303,8 @@ def handler(app):
                 font = next(iter(sorted((appstate.home() / "fonts").glob("sfmono.*"))), None)
                 return self.reply(200, font.read_bytes(), "font/otf") if font else self.reply(204, b"", "font/otf")  # none added: not an error
             if url.path in ("/style.css", "/app.js", "/logo.svg", "/dashboard.js", "/dashboard.css",
-                            "/yak.js", "/yak.webp", "/yak.json", "/loops.js", "/loops.css") and self.local():  # static, holds no secrets
+                            "/yak.js", "/yak.webp", "/yak.json", "/loops.js", "/loops.css",
+                            "/floor.js", "/floor.css") and self.local():  # static, holds no secrets
                 f = WEB / url.path[1:]
                 return self.reply(200, f.read_bytes(), TYPES[f.suffix])
             if not self.allowed(self.headers.get("X-Token")):
