@@ -40,10 +40,10 @@ def new_group():
 def tree(root):
     """root and every descendant still alive (psutil Process objects)."""
     import psutil
-    everyone, children = {}, {}
-    for p in psutil.process_iter(["ppid", "status"]):
-        everyone[p.pid] = p
-        children.setdefault(p.info["ppid"], []).append(p.pid)
+    children = {}
+    # one snapshot: asking each process for its parent takes over a second a pass on Windows
+    for pid, ppid in psutil._ppid_map().items():
+        children.setdefault(ppid, []).append(pid)
     found, queue, seen = [], [root], set()
     while queue:
         pid = queue.pop()
@@ -51,8 +51,12 @@ def tree(root):
             continue
         seen.add(pid)
         queue += children.get(pid, [])
-        if pid in everyone and everyone[pid].info["status"] != psutil.STATUS_ZOMBIE:
-            found.append(everyone[pid])
+        try:
+            p = psutil.Process(pid)
+            if p.status() != psutil.STATUS_ZOMBIE:
+                found.append(p)
+        except psutil.Error:
+            pass
     return found
 
 

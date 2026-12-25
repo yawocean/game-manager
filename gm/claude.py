@@ -37,7 +37,9 @@ def binary():
         return os.environ["GM_CLAUDE_BIN"]
     if not osproc.WINDOWS:
         return "claude"
-    found = shutil.which("claude.exe") or shutil.which("claude")
+    # the native installer does not always add itself to PATH
+    home = Path.home() / ".local" / "bin" / "claude.exe"
+    found = shutil.which("claude.exe") or (str(home) if home.is_file() else shutil.which("claude"))
     if found and found.lower().endswith((".cmd", ".bat")):
         # a batch shim mangles quotes and newlines in prompts and schemas
         raise RuntimeError("Yak needs the native Claude Code (claude.exe), not the npm claude.cmd")
