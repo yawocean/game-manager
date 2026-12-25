@@ -5,6 +5,7 @@ process group, but runs as the same user and can reach the host filesystem and n
 import json, os, shutil, subprocess, sys, time
 from pathlib import Path
 
+from . import osproc
 from . import improve, worktrees
 from .config import TOOL_ROOT
 from .util import atomic_write, export_tree, file_digest, git, under, write_json
@@ -13,6 +14,10 @@ from .util import atomic_write, export_tree, file_digest, git, under, write_json
 LOGIN_VARS = {"HOME", "USER", "LOGNAME", "SHELL", "TERM", "TMPDIR", "ANTHROPIC_BASE_URL",
               "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy",
               "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "GM_CLAUDE_BIN"}
+# Windows programs do not start without these; the login lives under USERPROFILE/APPDATA.
+WINDOWS_VARS = ("SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "PATHEXT", "TEMP", "TMP",
+                "NUMBER_OF_PROCESSORS", "PROGRAMFILES", "PROGRAMDATA")
+WINDOWS_LOGIN_VARS = ("USERPROFILE", "USERNAME", "APPDATA", "LOCALAPPDATA", "HOMEDRIVE", "HOMEPATH")
 LOGIN_PREFIXES = ("CLAUDE", "XDG_")
 
 
@@ -30,15 +35,19 @@ class Guest:
                    {**task.__dict__, "known_pitfalls": improve.pitfalls(cfg.repo)})
 
     def env(self):
-        keep = {k: os.environ[k] for k in ("PATH", "LANG", "GM_MODEL_CALLS") if k in os.environ}
+        names = ("PATH", "LANG", "GM_MODEL_CALLS", *(WINDOWS_VARS if osproc.WINDOWS else ()))
+        keep = {k: os.environ[k] for k in names if k in os.environ}
         env = {**keep, "HOME": str(self.root / "home"), "GM_ARTIFACTS": str(self.artifacts),
                "PYTHONPATH": str(TOOL_ROOT), "GM_CONFIG": str(self.cfg.path),
-               "PYTHONDONTWRITEBYTECODE": "1", "GM_REPO": str(self.cfg.repo)}
+               "PYTHONDONTWRITEBYTECODE": "1", "PYTHONUTF8": "1", "GM_REPO": str(self.cfg.repo)}
+        if osproc.WINDOWS:
+            env["USERPROFILE"] = env["HOME"]
         if self.is_model_worker():
             # Claude Code finds its login through these (keychain lookup needs USER). API keys
             # and unrelated host secrets stay out.
             env.update({k: v for k, v in os.environ.items()
-                        if k in LOGIN_VARS or k.startswith(LOGIN_PREFIXES)})
+                        if k in LOGIN_VARS or k.startswith(LOGIN_PREFIXES)
+                        or (osproc.WINDOWS and k in WINDOWS_LOGIN_VARS)})
         if os.environ.get("GM_BLENDER_PYTHON"):
             env["GM_BLENDER_PYTHON"] = os.environ["GM_BLENDER_PYTHON"]
         return env
@@ -58,7 +67,7 @@ class Guest:
         env = self.env()
         log = open(self.artifacts / "worker.log", "wb")
         return subprocess.Popen(argv, cwd=self.src, env=env, stdout=log, stderr=log,
-                                start_new_session=True)
+                                **osproc.new_group())
 
     def changes(self):
         """Files the guest added or modified, relative to base."""

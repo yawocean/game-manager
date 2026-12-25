@@ -1,10 +1,11 @@
 """Run one headless Claude Code turn on the owner's subscription login.
 
 API key variables are removed, so a stray key can never silently switch billing to the API."""
-import json, os, subprocess, threading, time
+import json, os, subprocess, threading, time, shutil
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import osproc
 from . import models
 
 API_KEY_VARS = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")
@@ -32,7 +33,15 @@ class Result:
 
 
 def binary():
-    return os.environ.get("GM_CLAUDE_BIN", "claude")
+    if os.environ.get("GM_CLAUDE_BIN"):
+        return os.environ["GM_CLAUDE_BIN"]
+    if not osproc.WINDOWS:
+        return "claude"
+    found = shutil.which("claude.exe") or shutil.which("claude")
+    if found and found.lower().endswith((".cmd", ".bat")):
+        # a batch shim mangles quotes and newlines in prompts and schemas
+        raise RuntimeError("Yak needs the native Claude Code (claude.exe), not the npm claude.cmd")
+    return found or "claude"
 
 
 def run(prompt, *, cwd, model, effort, tools=(), allowed=(), schema=None, resume=None, system=None,

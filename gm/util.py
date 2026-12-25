@@ -1,5 +1,7 @@
-import contextlib, fcntl, hashlib, json, os, subprocess, tempfile
+import contextlib, hashlib, io, json, os, subprocess, tarfile, tempfile, time
 from pathlib import Path
+
+from . import osproc
 
 
 def canonical(obj) -> bytes:
@@ -24,7 +26,13 @@ def atomic_write(path, data):
         f.write(data.encode() if isinstance(data, str) else data)
         f.flush()
         os.fsync(f.fileno())
-    os.replace(tmp, path)
+    for attempt in range(50):
+        try:
+            return os.replace(tmp, path)
+        except PermissionError:  # Windows: a reader still has the target open
+            if not osproc.WINDOWS or attempt == 49:
+                raise
+            time.sleep(0.02)
 
 
 def write_json(path, obj):
@@ -40,14 +48,17 @@ def read_json(path, default=None):
 def locked(path):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "a") as f:
-        fcntl.flock(f, fcntl.LOCK_EX)
-        yield
+    with open(path, "a+") as f:
+        osproc.lock_file(f)
+        try:
+            yield
+        finally:
+            osproc.unlock_file(f)
 
 
 def git(cwd, *args, check=True) -> str:
     # Hooks in a repo a worker touched must never run inside the control plane.
-    p = subprocess.run(["git", "-c", "core.hooksPath=/dev/null", *args], cwd=cwd,
+    p = subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "-c", "core.autocrlf=false", *args], cwd=cwd,
                        capture_output=True, text=True)
     if check and p.returncode:
         raise RuntimeError(f"git {' '.join(args)}: {p.stderr.strip() or p.stdout.strip()}")
@@ -58,8 +69,10 @@ def export_tree(repo, commit, dest):
     """Materialize a commit with no .git, so guests never see repository metadata."""
     dest = Path(dest)
     dest.mkdir(parents=True)
-    archive = subprocess.run(["git", "archive", commit], cwd=repo, capture_output=True, check=True)
-    subprocess.run(["tar", "-x", "-C", str(dest)], input=archive.stdout, check=True)
+    archive = subprocess.run(["git", "-c", "core.autocrlf=false", "archive", commit], cwd=repo,
+                             capture_output=True, check=True)
+    with tarfile.open(fileobj=io.BytesIO(archive.stdout)) as tar:
+        tar.extractall(dest, filter="tar")
 
 
 def under(path: str, prefixes) -> bool:

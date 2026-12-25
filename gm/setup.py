@@ -33,6 +33,10 @@ def init(directory):
     if ".gm/" not in text.splitlines():
         ignore.write_text(text + ("" if text.endswith("\n") or not text else "\n") + ".gm/\n*.blend1\n")
         made.append(".gitignore")
+    attributes = root / ".gitattributes"
+    if not attributes.exists():  # same bytes on Windows and Unix, so file digests agree
+        attributes.write_bytes(b"* text=auto eol=lf\n")
+        made.append(".gitattributes")
     if not (root / ".git").exists():
         git(root, "init", "-q", "-b", "main")
     if made:

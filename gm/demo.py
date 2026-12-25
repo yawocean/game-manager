@@ -3,6 +3,7 @@ Blender, git, processes, signing and admission are real. Lease timing uses an in
 import copy, json, os, shutil, subprocess, sys, time
 from pathlib import Path
 
+from . import osproc
 from . import checks, config, contracts, engine, evidence, incidents, merge, pool, review, scheduler, worktrees
 from .util import git, write_json
 
@@ -168,7 +169,7 @@ def main(directory, config_path=None):
     s.tick()
     expect("unstarted lease expires, queue admitted",
            (s.state_of("opus-vm"), s.state_of("queued")) == ("expired", "granted"))
-    render = subprocess.Popen(["sleep", "60"], start_new_session=True)
+    render = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], **osproc.new_group())
     s.started("queued", render.pid)
     for frame in range(1, 5):
         now[0] += 900
@@ -184,7 +185,7 @@ def main(directory, config_path=None):
     code = ("import sys,time,pathlib; from gm import pool; a=pathlib.Path(sys.argv[1]);"
             "pool.checkpoint(a,'mesh',b'v1'); pool.checkpoint(a,'mesh',b'v2 valid');"
             "(a/'mesh.000002.ckpt').write_bytes(b'torn'); (a/'ready').touch(); time.sleep(60)")
-    vm = subprocess.Popen([sys.executable, "-c", code, str(arts)], start_new_session=True,
+    vm = subprocess.Popen([sys.executable, "-c", code, str(arts)], **osproc.new_group(),
                           env={**os.environ, "PYTHONPATH": str(config.TOOL_ROOT)})
     s.submit("vm2", {"cpu": 1, "ram_mb": 100}, branch="gm/x/vm2")
     s.started("vm2", vm.pid)

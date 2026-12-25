@@ -5,6 +5,7 @@ reservations; this module does not cgroup-limit what an admitted process actuall
 import os, signal, subprocess, time
 from pathlib import Path
 
+from . import osproc
 from .util import locked, read_json, write_json
 
 KINDS = ("cpu", "ram_mb", "vram_mb")
@@ -28,6 +29,8 @@ def group_stats_ps(pgid):
 
 def group_stats(pgid):
     """(live pids, cpu ticks) of a process group, from /proc. Zombies don't count."""
+    if osproc.WINDOWS:
+        return osproc.tree_stats(pgid)
     if not Path("/proc/self/stat").exists():
         return group_stats_ps(pgid)
     pids, ticks = [], 0
@@ -45,7 +48,11 @@ def group_stats(pgid):
 
 
 def detect_capacity(res: dict) -> dict:
-    mem_mb = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") // 2**20
+    if osproc.WINDOWS:
+        import psutil
+        mem_mb = psutil.virtual_memory().total // 2**20
+    else:
+        mem_mb = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") // 2**20
     return {"cpu": (res["cpu"] or os.cpu_count()) - res["headroom_cpu"],
             "ram_mb": (res["ram_mb"] or mem_mb) - res["headroom_ram_mb"],
             "vram_mb": res["vram_mb"], "vm_slots": res["vm_slots"]}
@@ -177,6 +184,15 @@ class Scheduler:
         return self._tx(fn)
 
     def _kill(self, pgid, grace=5.0):
+        if osproc.WINDOWS:
+            for action in ("resume", "terminate", "kill"):
+                osproc.signal_tree(pgid, action)
+                end = time.monotonic() + (0 if action == "resume" else grace)
+                while time.monotonic() < end:
+                    if not self.probe(pgid)[0]:
+                        return True
+                    time.sleep(0.05)
+            return not self.probe(pgid)[0]
         for sig in (signal.SIGCONT, signal.SIGTERM, signal.SIGKILL):
             try:
                 os.killpg(pgid, sig)
@@ -206,18 +222,21 @@ class Scheduler:
             return stopped
         return self._tx(fn)
 
-    def _signal_all(self, s, sig):
+    def _signal_all(self, s, paused):
         for j in s["jobs"].values():
             if j["state"] == "running":
+                if osproc.WINDOWS:
+                    osproc.signal_tree(j["pgid"], "suspend" if paused else "resume")
+                    continue
                 try:
-                    os.killpg(j["pgid"], sig)
+                    os.killpg(j["pgid"], signal.SIGSTOP if paused else signal.SIGCONT)
                 except ProcessLookupError:
                     pass
 
     def pause_all(self, paused=True):
         def fn(s):
             s["paused"] = paused
-            self._signal_all(s, signal.SIGSTOP if paused else signal.SIGCONT)
+            self._signal_all(s, paused)
             self._event(s, "paused" if paused else "resumed", "*")
             self._admit(s)
         self._tx(fn)
