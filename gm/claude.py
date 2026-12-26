@@ -47,7 +47,7 @@ def binary():
 
 
 def run(prompt, *, cwd, model, effort, tools=(), allowed=(), schema=None, resume=None, system=None,
-        on_event=None, ledger=None, role="", verify_model=True, timeout=1800, skills=False, connect=False):
+        on_event=None, ledger=None, role="", verify_model=True, timeout=1800, skills=False, connect=False, also=()):
     if not models.calls_enabled():
         raise models.ModelCallsDisabled("model calls are disabled")
     argv = [binary(), "-p", "--output-format", "stream-json", "--verbose",
@@ -66,6 +66,8 @@ def run(prompt, *, cwd, model, effort, tools=(), allowed=(), schema=None, resume
         argv += ["--permission-mode", "bypassPermissions"]
         note = freedom.LEAD_NOTE if role == "lead" else freedom.NOTE
         system = f"{system}\n\n{note}" if system else note
+    for folder in also:  # may be written to besides the working folder
+        argv += ["--add-dir", str(folder)]
     if schema:
         argv += ["--json-schema", json.dumps(schema)]
     if resume:
