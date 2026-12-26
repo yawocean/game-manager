@@ -1,0 +1,43 @@
+/* The Floor: an office of tiny yaks, over the same blurred sunset as the rest of Yak. */
+.scroll:has(>.floor){padding:0;overflow:hidden}
+.col.floor{position:relative;max-width:none;height:100%;gap:0;overflow:hidden}
+.fstage{position:relative;flex:1;min-height:0;background:radial-gradient(70% 60% at 50% 45%,rgba(255,166,110,.13),transparent 70%)}
+.fstage>canvas{position:absolute;inset:0;width:100%;height:100%;min-height:0;cursor:grab;outline:0}
+.fstage>canvas:active{cursor:grabbing}.fstage>canvas:focus-visible{box-shadow:inset 0 0 0 2px var(--accent)}
+.fhud{position:absolute;left:14px;top:12px;display:flex;gap:7px;flex-wrap:wrap;pointer-events:none;max-width:calc(100% - 160px)}
+.fcount{display:flex;align-items:center;gap:7px;padding:5px 12px 5px 9px;border-radius:14px;font-size:11.5px;color:var(--dim);background:rgba(44,24,54,.74);border:1px solid var(--line);box-shadow:inset 0 1px 0 rgba(255,255,255,.12)}
+.fcount::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--hue);opacity:.4}
+.fcount.some{color:var(--text)}.fcount.some::before{opacity:1;box-shadow:0 0 9px var(--hue)}
+.fcount b{font-size:13px;font-variant-numeric:tabular-nums}
+.floor .working{--hue:#5fb4ff}.floor .waiting{--hue:#ffb84a}.floor .done{--hue:#4fe0a0}.floor .error{--hue:#ff7a70}.floor .queued{--hue:#c9a2ff}.floor .idle{--hue:#b9a7c9}
+.fzoom{position:absolute;right:14px;top:12px;display:flex;padding:3px;border-radius:14px}
+/* no live blur here: the floor under it moves on every frame */
+.floor .glass{backdrop-filter:none;-webkit-backdrop-filter:none;background:linear-gradient(170deg,rgba(74,40,78,.98),rgba(44,22,54,.985))}
+.fzoom button{min-width:30px;justify-content:center;padding:4px 9px}
+.frooms{position:absolute;left:50%;bottom:12px;translate:-50% 0;display:flex;gap:2px;max-width:calc(100% - 28px);overflow-x:auto;padding:4px;border-radius:16px;scrollbar-width:none}
+.frooms[hidden]{display:none}.has-panel .frooms{left:14px;translate:none;max-width:calc(100% - 360px)}
+.frooms button{flex:none;gap:7px;padding:5px 13px;border-radius:12px;color:var(--dim);font-size:12px;white-space:nowrap}
+.frooms button.on{color:var(--text);background:rgba(255,255,255,.15);box-shadow:inset 0 1px 0 rgba(255,255,255,.2)}
+.fdot{width:7px;height:7px;border-radius:50%;background:var(--hue);box-shadow:0 0 8px var(--hue)}.fdot.idle{opacity:.45;box-shadow:none}
+.fstrip{display:flex;gap:8px;padding:10px 14px 12px;overflow-x:auto;flex:none;border-top:1px solid var(--line);background:rgba(24,13,32,.32);scrollbar-width:thin}
+.fstrip .none{align-self:center;margin:0 8px;color:var(--faint)}
+.fcard{flex:none;width:184px;padding:6px 10px 6px 6px;gap:9px;justify-content:flex-start;border-radius:15px;background:rgba(255,255,255,.055);border:1px solid var(--line);box-shadow:inset 0 1px 0 rgba(255,255,255,.1);text-align:left}
+.fcard .who{display:flex;flex-direction:column;min-width:0;flex:1}
+.fcard b,.fcard small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.fcard b{font-size:12.5px}.fcard small{color:var(--hue);font-size:10.5px}
+.fcard.on{border-color:var(--hue);background:rgba(255,255,255,.11)}
+.floor canvas.fface{width:36px;height:36px;min-height:0;flex:none;border-radius:11px;cursor:inherit;background:radial-gradient(circle at 40% 30%,rgba(255,196,150,.5),rgba(120,64,110,.5))}
+.fpanel{position:absolute;right:12px;top:12px;bottom:86px;width:min(320px,calc(100% - 24px));z-index:3;display:flex;flex-direction:column;gap:9px;padding:14px;overflow:auto;overflow-wrap:anywhere;animation:fin .34s var(--ease)}
+@keyframes fin{from{opacity:0;transform:translateX(24px)}}
+.has-panel .fzoom{right:344px}
+.fhead{display:flex;align-items:center;gap:11px}.fhead>div{flex:1;min-width:0}.fhead h2{margin:0;font-size:15px}.fhead small{color:var(--faint)}
+.floor .fhead canvas.fface{width:48px;height:48px;border-radius:15px}
+.fstate{align-self:flex-start;padding:2px 10px;border-radius:10px;font-size:11px;color:var(--hue);background:color-mix(in srgb,var(--hue) 16%,transparent);border:1px solid color-mix(in srgb,var(--hue) 40%,transparent)}
+.fpanel h3{margin:5px 0 -5px;font-size:10.5px;font-weight:500;color:var(--faint)}
+.fpanel p{margin:0;white-space:pre-wrap}.fsays{line-height:1.5}.fsays.dim{color:var(--dim)}
+.fnow{padding:8px 11px;border-radius:12px;background:rgba(95,180,255,.1);border:1px solid rgba(95,180,255,.22)}.fnow small{color:var(--dim)}
+.fask{padding:10px 12px;border-radius:13px;background:rgba(255,184,74,.1);border:1px solid rgba(255,184,74,.4)}
+.fpanel .row{padding:0;flex-wrap:wrap}.fpanel .fask .row{padding-top:9px}.fpanel textarea{resize:vertical;min-height:62px;flex:none}
+.fpanel .facts{border-top:1px solid var(--line);padding-top:9px;margin-top:auto}
+@media(max-width:760px){.has-panel .frooms{display:none}.has-panel .fzoom{display:none}.fhud{max-width:none;right:14px}.fzoom{top:52px}}
+.fshot{width:100%;flex:none;border-radius:10px;border:1px solid var(--line);cursor:zoom-in}
+.fshot.big{position:fixed;inset:4vh 4vw;width:92vw;height:92vh;object-fit:contain;background:rgba(10,6,18,.94);z-index:50;cursor:zoom-out}

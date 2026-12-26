@@ -1,0 +1,64 @@
+# Owner settings. Workers and reviewers never edit this file: a candidate that touches it
+# goes to the exception queue. The control plane reads it from ITS checkout, not the candidate's.
+
+[blender]
+# Command that runs a script with Blender available. Either a Python that has `bpy`
+# (pip install -r requirements.txt) or a blender binary. Env GM_BLENDER_PYTHON overrides.
+python = ".venv/bin/python"
+binary = ""                 # e.g. "/opt/blender/blender"; used instead of python when set
+required_version = "5.1.2"  # mismatch => INCONCLUSIVE, never PASS
+
+# Labels are what the owner asked for. `gm setup` pins ids into .gm/local.toml after checking
+# that your subscription really serves them. No substitution.
+[models.lead]
+label = "Sonnet 5.5"
+effort = "low"
+id = ""
+[models.workflow]
+label = "Sonnet 5.5"
+effort = "medium"
+id = ""
+[models.builder]
+label = "Opus 5.6"
+effort = "medium"           # low | medium | high; escalation needs reason + sample + budget
+id = ""
+[models.utility]
+label = "Haiku"             # no version given: `gm models` lists candidates, owner picks
+effort = "low"
+id = ""
+[models.reviewer]
+label = "Sonnet 5.5"
+effort = "medium"
+id = ""
+
+[resources]
+cpu = 0            # 0 = detect
+ram_mb = 0         # 0 = detect
+vram_mb = 0        # 0 = no verified GPU; GPU jobs are refused
+headroom_cpu = 1
+headroom_ram_mb = 2048
+vm_slots = 3
+
+[scheduler]
+start_by_s = 600
+watchdog_interval_s = 600
+stall_after_s = 1800    # silent AND no progress AND no CPU for this long => flag, don't kill
+
+[pool]
+backend = "process"     # only backend implemented. NOT a VM. See README "Not enforced".
+allow_model_credentials = false
+
+[policy]
+version = 1
+mode = "report-only"    # report-only | auto
+auto_merge_paths = ["assets/", "recipes/"]   # low-risk scope eligible for auto
+protected_paths = ["gm.toml", "gm/", "rules/", "tests/", "improvements.jsonl", "brain/", "game/manifest.json", ".claude/", ".github/"]
+required_checks = ["names", "collections", "origin", "tri_budget", "materials", "finite",
+                   "manifest_objects", "roundtrip", "bone_ids", "animation"]
+
+[limits]
+allowed_collections = ["Game"]
+name_pattern = "^[a-z][a-z0-9_]*$"
+max_triangles = 5000
+position_tolerance = 0.001
+pose_tolerance = 0.001

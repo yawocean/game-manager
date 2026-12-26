@@ -1,0 +1,256 @@
+{
+  "artifacts": {
+    "control-negative.blend": "892121b8f3d91ba64227749f40f5fd444879b4f948d04656a62855b787019c08",
+    "control-negative.json": "3c537e8f004ef5142619f01123e8b9be6a59a59aa23b8611c1b6ff95ef3a9521",
+    "control-positive.blend": "6b128f98ab7660c225b02b920a642bf4003295538eab24c9efff4cd7d8448c44",
+    "control-positive.json": "2951d37f9eef0282fe5faedc8708ecaac43b6cb91060db5a05deb6eb48d3341f",
+    "crate.glb": "beac4bc2f0ae5712012cc5947a3052c25524b77be82ffa6ccbfc89ce1639b767",
+    "export.json": "73c1e5c45a82f15681331d61e6509c196001cd854601e8fb759bfbcd3930fd41",
+    "preview.png": "05c285c5f9d48ebc659554df888f097fcb7e492cfee2b40ddf7281d6427d27b8",
+    "source.json": "2951d37f9eef0282fe5faedc8708ecaac43b6cb91060db5a05deb6eb48d3341f"
+  },
+  "base": "125d934ff51c250b92a041f9cc28115e5e85f5b9",
+  "blender": "5.1.2",
+  "candidate": "0a1d451b599dd8b33ac9483dee4079070cec8ab7",
+  "changed_paths": [
+    "assets/crate.blend",
+    "recipes/export_prop.json",
+    "recipes/export_prop.py"
+  ],
+  "commands": [
+    {
+      "argv": [
+        "<blender-python>",
+        "-B",
+        "<tool>/gm/blender/bl_inspect.py",
+        "--",
+        "<clean-tree>/src/assets/crate.blend",
+        "<sandbox>/.gm/evidence/job1-re-0a1d451b599d-603b38/source.json"
+      ],
+      "exit": 0,
+      "log": "logs/00.log",
+      "seconds": 0.52
+    },
+    {
+      "argv": [
+        "<blender-python>",
+        "-B",
+        "<clean-tree>/src/recipes/export_prop.py",
+        "--",
+        "<clean-tree>/src/assets/crate.blend",
+        "<sandbox>/.gm/evidence/job1-re-0a1d451b599d-603b38/tmpg3as8twu/crate.glb"
+      ],
+      "exit": 0,
+      "log": "logs/01.log",
+      "seconds": 0.72
+    },
+    {
+      "argv": [
+        "<blender-python>",
+        "-B",
+        "<tool>/gm/blender/bl_inspect.py",
+        "--",
+        "<sandbox>/.gm/evidence/job1-re-0a1d451b599d-603b38/crate.glb",
+        "<sandbox>/.gm/evidence/job1-re-0a1d451b599d-603b38/export.json",
+        "<sandbox>/.gm/evidence/job1-re-0a1d451b599d-603b38/preview.png"
+      ],
+      "exit": 0,
+      "log": "logs/02.log",
+      "seconds": 1.22
+    },
+    {
+      "argv": [
+        "<blender-python>",
+        "-B",
+        "<tool>/gm/blender/bl_assets.py",
+        "--",
+        "<sandbox>/.gm/evidence/job1-re-0a1d451b599d-603b38/control-positive.blend"
+      ],
+      "exit": 0,
+      "log": "logs/03.log",
+      "seconds": 0.62
+    },
+    {
+      "argv": [
+        "<blender-python>",
+        "-B",
+        "<tool>/gm/blender/bl_inspect.py",
+        "--",
+        "<sandbox>/.gm/evidence/job1-re-0a1d451b599d-603b38/control-positive.blend",
+        "<sandbox>/.gm/evidence/job1-re-0a1d451b599d-603b38/control-positive.json"
+      ],
+      "exit": 0,
+      "log": "logs/04.log",
+      "seconds": 0.57
+    },
+    {
+      "argv": [
+        "<blender-python>",
+        "-B",
+        "<tool>/gm/blender/bl_assets.py",
+        "--",
+        "<sandbox>/.gm/evidence/job1-re-0a1d451b599d-603b38/control-negative.blend",
+        "--name",
+        "Bad Name"
+      ],
+      "exit": 0,
+      "log": "logs/05.log",
+      "seconds": 0.67
+    },
+    {
+      "argv": [
+        "<blender-python>",
+        "-B",
+        "<tool>/gm/blender/bl_inspect.py",
+        "--",
+        "<sandbox>/.gm/evidence/job1-re-0a1d451b599d-603b38/control-negative.blend",
+        "<sandbox>/.gm/evidence/job1-re-0a1d451b599d-603b38/control-negative.json"
+      ],
+      "exit": 0,
+      "log": "logs/06.log",
+      "seconds": 0.57
+    }
+  ],
+  "controls": [
+    {
+      "check": "names",
+      "got": "PASS",
+      "kind": "positive",
+      "want": "PASS"
+    },
+    {
+      "check": "names",
+      "got": "FAIL",
+      "kind": "negative",
+      "want": "FAIL"
+    }
+  ],
+  "error": null,
+  "pins": {
+    "blender_required": "5.1.2",
+    "engine": 1,
+    "fixtures": {
+      "negative": {
+        "args": [
+          "--name",
+          "Bad Name"
+        ],
+        "check": "names"
+      },
+      "positive": {
+        "args": [],
+        "check": "names"
+      }
+    },
+    "image": "host-process (no VM image)",
+    "inputs": {
+      "assets/crate.blend": "e81f7ffb27220764058ab7ea202d2bf01a2083e90dcd85a934debd369fc4a4c5"
+    },
+    "manifest_digest": "7cf15f8ad43c0590df5028b57d3f6a724269dafdd86a4b517628c09c9fab826e",
+    "policy_digest": "234423bbd83d1293b836a64e39162fc79aa334b4442d1bea4c6cdf98150dcc4b",
+    "policy_version": 1,
+    "recipe": "export_prop",
+    "recipe_digest": "374669d0adbcaf4a0f9d6ecd2ccdea3c82f5fb5e814712d672dfee7762522fa4",
+    "recipe_version": 1,
+    "rules_digest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+    "script_digest": "37b1c4910688f70712c76c76cb41026b8e186a40ba9a47c2059b72f4e3433677",
+    "suite_digest": "28432a427468878de0da47d30d80d367e38a4561fa9ff9a45078147bee0f512b"
+  },
+  "results": [
+    {
+      "actual": "ok",
+      "expected": {},
+      "fix": "fix clip length or first/last pose",
+      "id": "animation",
+      "required": true,
+      "status": "PASS",
+      "version": 1
+    },
+    {
+      "actual": "ok",
+      "expected": [],
+      "fix": "match published bone IDs",
+      "id": "bone_ids",
+      "required": true,
+      "status": "PASS",
+      "version": 1
+    },
+    {
+      "actual": "ok",
+      "expected": [
+        "Game"
+      ],
+      "fix": "move object to an allowed collection",
+      "id": "collections",
+      "required": true,
+      "status": "PASS",
+      "version": 1
+    },
+    {
+      "actual": true,
+      "expected": true,
+      "fix": "remove NaN/inf transforms",
+      "id": "finite",
+      "required": true,
+      "status": "PASS",
+      "version": 1
+    },
+    {
+      "actual": "ok",
+      "expected": [],
+      "fix": "export these names or update the manifest (owner approval)",
+      "id": "manifest_objects",
+      "required": true,
+      "status": "PASS",
+      "version": 1
+    },
+    {
+      "actual": "ok",
+      "expected": "material assigned, textures load",
+      "fix": "assign material / relink texture",
+      "id": "materials",
+      "required": true,
+      "status": "PASS",
+      "version": 1
+    },
+    {
+      "actual": "ok",
+      "expected": "^[a-z][a-z0-9_]*$",
+      "fix": "rename object",
+      "id": "names",
+      "required": true,
+      "status": "PASS",
+      "version": 1
+    },
+    {
+      "actual": "ok",
+      "expected": "[0,0,0]",
+      "fix": "move origin to world zero",
+      "id": "origin",
+      "required": true,
+      "status": "PASS",
+      "version": 1
+    },
+    {
+      "actual": "ok",
+      "expected": "export == source within 0.001",
+      "fix": "fix export settings",
+      "id": "roundtrip",
+      "required": true,
+      "status": "PASS",
+      "version": 1
+    },
+    {
+      "actual": "ok",
+      "expected": "<= 5000",
+      "fix": "decimate or raise budget",
+      "id": "tri_budget",
+      "required": true,
+      "status": "PASS",
+      "version": 1
+    }
+  ],
+  "signature": "<hmac, redacted: example only>",
+  "task": "job1-re",
+  "verdict": "PASS"
+}
