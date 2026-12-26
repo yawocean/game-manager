@@ -59,6 +59,25 @@ you approve (`/auto` skips this) → workers run in parallel, each in its own tr
 integrates, proves and reports → **you** approve the merge → the brain records the job → failures
 go to the Workflow Engineer, whose fix is verified by Python before you're asked to merge it.
 
+### Steering a running task
+
+Send a correction in the existing Yak chat. Yak acknowledges it immediately, stops the superseded
+plan and its workers, keeps their worktrees, and replans through the same Lead conversation. It
+doesn't merge superseded candidates. Ask “What's the progress?” to see the last observed worker
+action without stopping anyone. Usage and diff counts come from the Claude CLI and Git, and proof
+cards open the actual evidence packet. No handoff to Claude Desktop is needed.
+
+### Subscription safeguard
+
+When the Claude CLI reports usage at 98% or a rejected window, Yak stops admitting new model
+workers. Running workers can finish using whatever headroom remains; if a limit interrupts one,
+its guest workspace and available session ID are retained. The Dashboard's Resume queue shows the
+actual parked tasks and provider-reported reset. While Yak stays open, workers resume after all
+known blocking windows reset and reacquire scheduler capacity. An unreported reset is shown as
+unknown; Yak doesn't guess a time or repeatedly call the model to probe it. Completed work still
+goes through the same proof and merge rules. Closing Yak does not run the resume queue in the
+background; parked workspace files are retained on disk.
+
 In chat: `/ingest FILE`, `/keep TITLE`, `/lint`, `/improve`, `/fails`, `/usage`, `/status`,
 `/digest`, `/auto`, `/stop BRANCH`, `/pause`, `/resume`, `/new`, `/help`.
 

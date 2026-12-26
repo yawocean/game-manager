@@ -1,6 +1,6 @@
 'use strict';
 // The dashboard view. Uses app.js's helpers; every server string goes in through textContent.
-const dot = state => h('span', {class: 'tag ' + (['done', 'merged'].includes(state) ? 'good' : ['failed', 'error', 'stopped'].includes(state) ? 'bad' : ['running', 'working', 'waiting', 'queued', 'granted'].includes(state) ? 'busy' : '')}, state);
+const dot = state => h('span', {class: 'tag ' + (['done', 'merged'].includes(state) ? 'good' : ['failed', 'error', 'stopped'].includes(state) ? 'bad' : ['running', 'working', 'waiting', 'queued', 'granted', 'waiting for limit'].includes(state) ? 'busy' : '')}, state);
 const ago = t => { const s = Date.now() / 1000 - t; return s < 90 ? 'just now' : s < 5400 ? `${Math.round(s / 60)} min ago` : s < 172800 ? `${Math.round(s / 3600)} h ago` : `${Math.round(s / 86400)} d ago`; };
 
 // one meter, pointed at whatever the two dropdowns say; the choice is remembered
@@ -156,7 +156,23 @@ async function dashboardView(body) {
         if (!await form(`Fire the worker on ${t.id}?`, [], 'Fire')) return;
         await act('fire', {repo: repo(), branch: t.branch}); toast('Worker stopped'); await reload();
       }), {class: 'danger'}) : null)];
+  const due = t => t ? new Date(t * 1000).toLocaleString() : 'Not reported';
+  const usageRows = (d.quota_windows || []).map(w => [
+    w.window.replaceAll('_', ' '), w.utilization == null ? 'Not reported' : `${(w.utilization * 100).toLocaleString(undefined, {maximumFractionDigits: 1})}%`,
+    due(w.resume_at), due(w.measured_at)]);
+  const resumes = (d.quota_resumes || []).map(r => [
+    r.tasks.join(', '), dot('waiting'), r.windows.map(w => w.window.replaceAll('_', ' ')).join(', '),
+    due(r.resume_at), r.resume_at ? 'Continues while Yak is open' : 'Saved; awaiting a reported reset']);
   body.append(
+    h('section', {class: 'ops-head'}, h('div', {class: 'ops-kicker'}, 'WORKSPACE / OPERATIONS'),
+      h('h2', {}, 'Task control'), h('p', {}, 'Live jobs, verification, and scheduled work for ', repoName())),
+    h('div', {class: 'ops-grid'},
+      ...[['Active workers', d.metrics['active workers']], ['Scheduled resumes', resumes.length],
+          ['Proofs passed', d.metrics['proofs passed']], ['Needs attention', d.metrics['waiting for you']]].map(([k,v]) =>
+        h('div', {class: 'ops-kpi'}, h('span', {}, k), h('strong', {}, String(v))))),
+    table('Resume queue', ['Tasks', 'State', 'Provider window', 'Reset time', 'Next action'], resumes, 'No tasks parked for a usage reset.'),
+    table('Provider usage', ['Window', 'Reported usage', 'Reset time', 'Last reported'], usageRows, 'Claude has not reported usage percentages yet.'),
+
     ...meter(d.meter, d.usage),
     h('div', {class: 'tiles'}, Object.entries(d.metrics).map(([k, v]) => h('div', {class: 'tile'}, h('strong', {}, Number(v) === v ? v.toLocaleString() : v), h('span', {}, k)))),
     table('Your projects', ['Project', 'Tasks done', 'Asset files', 'Size', 'Brain pages'],

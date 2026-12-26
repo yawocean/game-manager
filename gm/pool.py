@@ -6,7 +6,7 @@ import json, os, shutil, subprocess, sys, time
 from pathlib import Path
 
 from . import osproc
-from . import gates, improve, worktrees
+from . import gates, improve, quota, worktrees
 from .config import TOOL_ROOT
 from .util import atomic_write, export_tree, file_digest, git, under, write_json
 
@@ -39,7 +39,7 @@ class Guest:
                     "pass_gates": gates.commands(cfg.repo)})
 
     def env(self):
-        names = ("PATH", "LANG", "GM_MODEL_CALLS", *(WINDOWS_VARS if osproc.WINDOWS else ()))
+        names = ("PATH", "LANG", "GM_MODEL_CALLS", "GM_HOME", *(WINDOWS_VARS if osproc.WINDOWS else ()))
         keep = {k: os.environ[k] for k in names if k in os.environ}
         env = {**keep, "HOME": str(self.root / "home"), "GM_ARTIFACTS": str(self.artifacts),
                "PYTHONPATH": str(TOOL_ROOT), "GM_CONFIG": str(self.cfg.path),
@@ -47,6 +47,7 @@ class Guest:
         if osproc.WINDOWS:
             env["USERPROFILE"] = env["HOME"]
         if self.is_model_worker():
+            env.setdefault("GM_HOME", str(quota.root().parent))
             # Claude Code finds its login through these (keychain lookup needs USER). API keys
             # and unrelated host secrets stay out.
             env.update({k: v for k, v in os.environ.items()
@@ -118,13 +119,51 @@ def broker_import(cfg, job, guest):
     return branch, git(wt, "rev-parse", "HEAD")
 
 
-def dispatch(cfg, sched, job, tasks, base, say=print, poll=0.1):
+def dispatch(cfg, sched, job, tasks, base, say=print, poll=0.1, cancelled=lambda: False):
     """Run independent tasks in parallel; a task starts once its deps have imported.
     A dependent task sees the same pinned base plus its deps' artifacts."""
     results, running, pending = {}, {}, {t.id: t for t in tasks}
-    began = {}
+    began, parked, attempts = {}, {}, {}
+    announced, last_hold = False, None
+    def lease(tid):
+        attempt = attempts.get(tid, 0)
+        return f"{job}/{tid}" + (f"~{attempt}" if attempt else "")
+
     while pending or running:
+        if cancelled():
+            quota.clear(job)
+            if not announced:
+                say("Stopping the superseded workers; their worktrees stay available.")
+                announced = True
+            for tid in tuple(pending):
+                sched.stop(f"gm/{job}/{tid}")
+                results[tid] = {"ok": False, "error": "stopped"}
+                del pending[tid]
+            for tid, (proc, guest, jid, t0) in list(running.items()):
+                if proc.poll() is None:
+                    sched.stop(f"gm/{job}/{tid}")
+                if proc.poll() is not None:
+                    sched.exited(jid, ok=False)
+                    del running[tid]
+                    results[tid] = {"ok": False, "error": "stopped"}
+            if running:
+                time.sleep(poll)
+            continue
+        hold = quota.block()
+        held = [tid for tid, t in pending.items() if "gm.worker" in t.command] if hold else []
+        marker = (hold["resume_at"], tuple(held)) if held else None
+        if marker != last_hold:
+            if held:
+                quota.schedule(job, repo=cfg.repo, tasks=held, hold=hold)
+                resume_at = hold["resume_at"]
+                reset = time.strftime("%b %d %H:%M %Z", time.localtime(resume_at)) if resume_at else "not reported"
+                say(f"Usage safeguard: {len(held)} worker task(s) saved or queued. Provider reset: {reset}.")
+            else:
+                quota.clear(job)
+            last_hold = marker
         for tid, t in list(pending.items()):
+            if cancelled():
+                break
             failed = [d for d in t.deps if results.get(d, {}).get("ok") is False]
             if failed:
                 results[tid] = {"ok": False, "error": f"blocked by {failed}: {t.if_blocked}"}
@@ -132,7 +171,12 @@ def dispatch(cfg, sched, job, tasks, base, say=print, poll=0.1):
                 continue
             if not all(d in results for d in t.deps):
                 continue
-            jid = f"{job}/{tid}"
+            jid = lease(tid)
+            if tid in held:
+                if sched.state_of(jid) in ("queued", "granted"):
+                    sched.stop(f"gm/{job}/{tid}")
+                    attempts[tid] = attempts.get(tid, 0) + 1
+                continue
             state = sched.state_of(jid)
             if state not in ("queued", "granted"):
                 if state in ("stopped", "expired"):
@@ -146,8 +190,9 @@ def dispatch(cfg, sched, job, tasks, base, say=print, poll=0.1):
             del pending[tid]
             began[tid] = time.monotonic()
             try:
-                guest = Guest(cfg, job, t, base)
-                for d in t.deps:
+                existing = parked.pop(tid, None)
+                guest = existing or Guest(cfg, job, t, base)
+                for d in (() if existing else t.deps):
                     for a in results[d]["artifacts"]:
                         (guest.src / a).parent.mkdir(parents=True, exist_ok=True)
                         shutil.copyfile(results[d]["guest_src"] / a, guest.src / a)
@@ -161,6 +206,8 @@ def dispatch(cfg, sched, job, tasks, base, say=print, poll=0.1):
             say(f"  start {jid} pid={proc.pid}")
             running[tid] = (proc, guest, jid, time.monotonic())
         for tid, (proc, guest, jid, t0) in list(running.items()):
+            if cancelled():
+                break
             events = guest.artifacts / "events.jsonl"
             if sched.state_of(jid) == "running":
                 sched.heartbeat(jid, events.stat().st_size if events.exists() else None)
@@ -176,6 +223,15 @@ def dispatch(cfg, sched, job, tasks, base, say=print, poll=0.1):
                 sched.stop(f"gm/{job}/{guest.task.id}")  # reap stragglers before releasing
                 continue
             del running[tid]
+            if code == 75 and guest.is_model_worker():
+                if not quota.block():
+                    quota.observe({"status": "rejected"})
+                atomic_write(guest.artifacts / "quota-parked", "workspace retained\n")
+                parked[tid] = guest
+                attempts[tid] = attempts.get(tid, 0) + 1
+                pending[tid] = guest.task
+                say(f"{tid}: Claude hit its limit. The saved workspace is kept for continuation.")
+                continue
             try:
                 if code:
                     log = (guest.artifacts / "worker.log").read_text(errors="replace")[-600:]
@@ -203,6 +259,7 @@ def dispatch(cfg, sched, job, tasks, base, say=print, poll=0.1):
             say(f"  done  {jid} ok={results[tid]['ok']} {results[tid].get('error', '')}")
         sched.tick()
         time.sleep(poll)
+    quota.clear(job)
     for tid, r in results.items():
         if tid in began and r.get("error") != "stopped" and "USAGE_LIMIT" not in r.get("error", ""):  # an owner stop is not a failure
             improve.observe(cfg, "task", tid, time.monotonic() - began[tid], r["ok"], r.get("error", ""))

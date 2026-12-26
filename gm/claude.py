@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import osproc
-from . import freedom, mcp, models
+from . import freedom, mcp, models, quota
 
 API_KEY_VARS = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")
 
@@ -16,7 +16,10 @@ LAST_LIMIT = {}   # last rate-limit event the CLI reported
 
 
 class UsageLimit(RuntimeError):
-    """Subscription limit reached. Not a workflow failure; never retried automatically."""
+    """Provider limit reached; carry the session ID for a safe continuation."""
+    def __init__(self, message, session_id=""):
+        super().__init__(message)
+        self.session_id = session_id
 
 
 @dataclass
@@ -102,6 +105,10 @@ def run(prompt, *, cwd, model, effort, tools=(), allowed=(), schema=None, resume
             elif kind == "rate_limit_event":
                 LAST_LIMIT.update(e.get("rate_limit_info") or {})
                 limited = LAST_LIMIT.get("status") == "rejected"
+                try:
+                    quota.observe(e.get("rate_limit_info") or {})
+                except (OSError, ValueError):
+                    pass
             elif kind == "assistant" and on_event:
                 for block in e.get("message", {}).get("content", []):
                     if block.get("type") == "tool_use":
@@ -129,7 +136,7 @@ def run(prompt, *, cwd, model, effort, tools=(), allowed=(), schema=None, resume
                                 **{k: out.usage.get(k, 0) for k in
                                    ("input_tokens", "output_tokens", "cache_read_input_tokens")}}) + "\n")
     if not out.ok and (limited or "usage limit" in out.error.lower()):
-        raise UsageLimit(out.error)
+        raise UsageLimit(out.error, out.session_id)
     return out
 
 

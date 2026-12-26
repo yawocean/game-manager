@@ -82,16 +82,18 @@ def workers(cfg, snap, store, now):
     """Tasks in flight or just finished. A plan that never started, or ended long ago, has nobody at a desk."""
     owner = {b: "s:" + r.meta["id"] for r in list(store.runners.values()) if r.harness for b in r.harness.jobs}
     events, out, mail = {}, [], []
+    order = lambda item: int(item[0].rsplit("~", 1)[-1]) if "~" in item[0] else 0
+    attempts = {j["branch"]: (jid, j) for jid, j in sorted(snap["jobs"].items(), key=order)}
     for i, e in enumerate(snap["events"]):
         events.setdefault(e["job"], []).append((i, e))
     for path in (cfg.state / "plans").glob("*.json"):
         tasks = read_json(path)["tasks"]
-        jobs = {t["id"]: snap["jobs"].get(f"{path.stem}/{t['id']}") for t in tasks}
+        jobs = {t["id"]: attempts.get(f"gm/{path.stem}/{t['id']}", (None, None))[1] for t in tasks}
         live = any(j and j["state"] in ACTIVE for j in jobs.values())
         for t in tasks:
             key, job = f"{path.stem}/{t['id']}", jobs[t["id"]]
             state = job["state"] if job else "planned"
-            log = events.get(key, [])
+            log = events.get(attempts.get(f"gm/{key}", (key, None))[0], [])
             since = log[-1][1]["t"] if log else 0
             branch = f"gm/{key}"
             report, pictures = reports.text(cfg, branch), reports.shots(cfg, branch)

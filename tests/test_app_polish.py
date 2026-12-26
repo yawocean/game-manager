@@ -331,3 +331,54 @@ def test_yak_stands_on_the_message_box_and_follows_the_session(page):
     before = page.evaluate("Perch.yak.t")
     page.wait_for_timeout(1300)
     assert page.evaluate("Perch.yak.t") == before
+
+
+def test_live_chat_shows_measured_progress_and_inline_evidence(app, page, monkeypatch):
+    from gm.harness import Harness
+    started, release = threading.Event(), threading.Event()
+    seen = []
+
+    def handle(harness, text):
+        seen.append(text)
+        if len(seen) == 1:
+            harness.say("Reading the block material.")
+            started.set()
+            release.wait(6)
+            return
+        harness.say("I’ll change the top to green.")
+        harness.report("changes", files=[{"path": "materials/top.py", "added": 300, "deleted": 6}],
+                       commit="example", branch="gm/example")
+        harness.report("usage", input_tokens=104, output_tokens=52, cache_read_input_tokens=0,
+                       seconds=1.2, model="Lead")
+        harness.report("proof", verdict="PASS", packet="block-proof")
+
+    monkeypatch.setattr(Harness, "handle", handle)
+    item(page, "Reef").click()
+    def send(value):
+        page.locator("#prompt").fill(value)
+        page.locator("#prompt").press("Enter")
+    send("make a block with a blue top")
+    assert started.wait(3)
+    try:
+        page.locator(".working").get_by_text("Reading the block material.", exact=False).wait_for()
+        send("make the top green")
+        page.get_by_text("Got it. I’m replacing the old instructions with your update.").wait_for()
+    finally:
+        release.set()
+    page.get_by_text("+300", exact=True).wait_for()
+    page.get_by_text("−6", exact=True).wait_for()
+    page.get_by_text("104 in · 52 out", exact=False).wait_for()
+    page.get_by_text("Proof: PASS", exact=True).wait_for()
+    assert "make the top green" in seen[-1]
+
+
+def test_dashboard_displays_real_quota_resume_entries(app, page):
+    from gm import quota
+    now = time.time()
+    quota.observe({"rateLimitType": "seven_day", "utilization": .98, "resetsAt": now + 321})
+    quota.schedule("block", repo=app.store.repo(), tasks=["top-material"], hold=quota.block())
+    page.get_by_role("button", name="Dashboard", exact=True).click()
+    page.get_by_text("Task control").wait_for()
+    page.get_by_text("top-material", exact=True).wait_for()
+    page.get_by_text("98%", exact=True).wait_for()
+    page.get_by_text("Continues while Yak is open", exact=True).wait_for()

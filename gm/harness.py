@@ -16,6 +16,32 @@ TEXT, LIST = {"type": "string"}, {"type": "array", "items": {"type": "string"}}
 GIT = collections.defaultdict(threading.RLock)
 
 
+TURN = contextvars.ContextVar("yak_turn", default=None)
+
+
+class Revision:
+    """A work request and the specific generation allowed to publish it."""
+    def __init__(self, original, updates=()):
+        self.original, self.updates = original, updates
+        self.cancelled = threading.Event()
+        self.lock = threading.RLock()
+        self.branches = set()
+
+    def supersede(self):
+        with self.lock:
+            self.cancelled.set()
+            return tuple(self.branches)
+
+    def prompt(self):
+        return (self.original if not self.updates else
+                "Continue the active task with the owner's latest correction. Acknowledge the exact "
+                "change first, keep unrelated requirements, and replace the old plan as needed. "
+                "If the owner asks a question, answer it without changing the requirements. "
+                "The previous workers may have partial work in their existing worktrees; do not "
+                "merge or assume that work passed.\n\nOriginal task:\n" + self.original +
+                "\n\nLatest instructions (last one takes priority):\n" + "\n".join(self.updates))
+
+
 SOLO_SYSTEM = """You are working directly in the owner's project with every tool. Do the task yourself,
 quickly. For anything repetitive (checking, converting, building, placing many things) write a small
 Python script under tools/, run it, and keep it for next time; look there first. Finish with a few
@@ -39,6 +65,9 @@ Roles: builder (strongest) designs and writes new systems; fixer repairs and cha
 researcher reads the project, docs and the web and writes findings to notes/<job>-<task id>.md, which
 is its artifact. When something is unknown, make a researcher task and let the builder or fixer task
 depend on it. owned_paths may be any folder of this project, e.g. src/ in a Roblox game.
+For conversation, answer what the owner actually asked, in clear prose. Explain concrete findings,
+tradeoffs and what you did or checked when relevant. Do not give a terse generic acknowledgment in
+place of the answer, claim progress you cannot observe, or promise completion without evidence.
 Begin every brief with a first paragraph the owner can follow with no coding knowledge ("explain like
 I am five"): three or four short sentences on what will be made or fixed, why it matters in the game,
 and how we will know it worked. No file names or jargon there. Then a blank line, then the full
@@ -72,6 +101,19 @@ class Harness:
         self.lock = contextlib.nullcontext()  # the app serializes jobs per repo
         self.session = read_json(self.cfg.state / "lead.json", {}).get("session")
 
+    def current(self):
+        turn = TURN.get()
+        return turn is None or not turn.cancelled.is_set()
+
+    def apply_current(self, action):
+        """Serialize publication with a correction, not the slow work or its proof."""
+        turn = TURN.get()
+        with turn.lock if turn else contextlib.nullcontext():
+            return action() if self.current() else None
+
+    def report(self, kind, **payload):
+        pass  # the desktop attaches its own structured event sink
+
     # -- chat -------------------------------------------------------------------------------
     def model(self, role):
         self.cfg = setup.ensure(self.cfg, role, self.say)
@@ -101,6 +143,8 @@ class Harness:
         elif where != "brain":
             message = f"[Your second brain for this session is {where}/.]\n" + message
 
+        self.say("Reading the project and planning the next step…")
+
         def show(_, tool, args):
             self.say(f"  · {tool} {args.get('file_path') or args.get('pattern') or ''}")
 
@@ -108,10 +152,16 @@ class Harness:
                        tools=("Read", "Glob", "Grep"), allowed=("Read", "Glob", "Grep"),
                        schema=LEAD_SCHEMA, resume=self.session, on_event=show, skills=True, connect=True,
                        ledger=self.cfg.state / "usage.jsonl", role="lead")
+        if r.session_id:
+            self.session = r.session_id
+            write_json(self.cfg.state / "lead.json", {"session": self.session})
+        if r.usage:
+            self.report("usage", input_tokens=r.usage.get("input_tokens", 0),
+                        output_tokens=r.usage.get("output_tokens", 0),
+                        cache_read_input_tokens=r.usage.get("cache_read_input_tokens", 0),
+                        seconds=round(r.seconds, 2), model=r.served)
         if not r.ok or not r.data:
             raise RuntimeError(r.error or "Lead returned no structured answer")
-        self.session = r.session_id
-        write_json(self.cfg.state / "lead.json", {"session": self.session})
         return r.data
 
     def branch(self):
@@ -136,8 +186,12 @@ class Harness:
 
     def turn(self, message):
         answer = self.lead(message)
-        self.commit(message.strip().splitlines()[0][:60] if message.strip() else "changes")
+        if not self.current():
+            return "superseded"
+        self.apply_current(lambda: self.commit(message.strip().splitlines()[0][:60] if message.strip() else "changes"))
         for attempt in (1, 2):
+            if not self.current():
+                return "superseded"
             self.say(answer["reply"])
             self.last_reply = answer["reply"]
             if not answer["tasks"]:
@@ -156,6 +210,8 @@ class Harness:
             self.say(f"  [{t.id}] {t.role} writes {', '.join(t.owned_paths)}\n      proof: {'; '.join(t.criteria)}")
         if not (self.auto or freedom.on()) and self.ask("Run this plan? [y/N] ").strip().lower() != "y":
             return None
+        if not self.current():
+            return "superseded"
         if self.background and freedom.on():  # nothing will be asked, so the chat need not wait
             here = contextvars.copy_context()  # keeps this session's brain in the new thread
             worker = threading.Thread(target=here.run, args=(self.finish, answer, tasks), daemon=True)
@@ -167,7 +223,8 @@ class Harness:
             if getattr(self.lock, "stopped", bool)():  # Stop landed between the plan and the workers
                 return None
             outcome = self.execute(answer["job"], answer["recipe"], tasks)
-        self.record(answer, tasks, outcome)
+        if self.current() and outcome != "superseded":
+            self.record(answer, tasks, outcome)
         return outcome
 
     def running(self):
@@ -177,12 +234,16 @@ class Harness:
         """A crew in the background: run it, say how it went, write it down."""
         try:
             outcome = self.execute(answer["job"], answer["recipe"], tasks)
+            if not self.current() or outcome == "superseded":
+                return
             self.record(answer, tasks, outcome)
             self.say(f"Done with {', '.join(t.id for t in tasks)}: {outcome}. "
                      "Click a worker on the Floor to read its report and see its screenshots.")
         except claude.UsageLimit as e:
             self.say(f"subscription usage limit reached, stopping here: {e}")
         except Exception as e:
+            if not self.current():
+                return
             improve.capture(self.cfg, "crew", answer["job"], str(e))
             self.say(f"error: {e}")
 
@@ -214,22 +275,27 @@ class Harness:
             raise RuntimeError("workers are not allowed yet: run `python -m gm access full`, or `gm setup`")
         for t in tasks:
             self.model(t.role)
-        job = f"{job}-{int(time.time()) % 100000}"
+        job = f"{job}-{time.time_ns() % 10**12}"
         write_json(self.cfg.state / "plans" / f"{job}.json",
                    {"recipe": recipe, "tasks": [t.__dict__ for t in tasks]})
         sched = scheduler.from_config(self.cfg)
-        self.jobs = [*self.jobs, *(f"gm/{job}/{t.id}" for t in tasks)]
+        branches = [f"gm/{job}/{t.id}" for t in tasks]
+        if not self.apply_current(lambda: self.register(branches)):
+            return "superseded"
         # like Claude Code, on whatever branch you are on
         target = self.branch()
-        self.commit("before workers")
+        self.apply_current(lambda: self.commit("before workers"))
         base = worktrees.pin_base(self.cfg.repo, target)
         try:
-            res = pool.dispatch(self.cfg, sched, job, tasks, base, say=self.say)
+            res = pool.dispatch(self.cfg, sched, job, tasks, base, say=self.say,
+                                cancelled=lambda: not self.current())
         except KeyboardInterrupt:
             for t in tasks:
                 sched.stop(f"gm/{job}/{t.id}")
             self.say("stopped; worktrees and guest files kept")
             return "stopped"
+        if not self.current():
+            return "superseded"
         errors = {k: r["error"] for k, r in res.items() if not r["ok"]}
         if errors:
             self.say("failed: " + json.dumps(errors, indent=2)[:1500])
@@ -237,13 +303,31 @@ class Harness:
         with GIT[str(self.cfg.repo)]:
             return self.land(job, recipe, tasks, res, base, target)
 
+    def register(self, branches):
+        self.jobs = [*self.jobs, *branches]
+        turn = TURN.get()
+        if turn:
+            turn.branches.update(branches)
+        return True
+
     def land(self, job, recipe, tasks, res, base, target):
         """Combine, check and merge one crew's work."""
+        if not self.current():
+            return "superseded"
         try:
             cand = merge.integrate(self.cfg, job, [res[t.id]["branch"] for t in tasks], target)
         except RuntimeError as e:
             self.say(f"cannot integrate: {e}")
             return "failed"
+        rows = []
+        raw = git(self.cfg.repo, "diff", "--numstat", "--no-renames", "-z",
+                  cand["target_sha"], cand["candidate"])
+        for line in raw.rstrip("\0").split("\0") if raw else ():
+            added, deleted, path = line.split("\t", 2)
+            rows.append({"path": path, "added": int(added) if added != "-" else None,
+                         "deleted": int(deleted) if deleted != "-" else None})
+        if self.current():
+            self.report("changes", files=rows, commit=cand["candidate"], branch=cand["branch"])
         if gates.commands(self.cfg.repo):
             self.say("running your pass gates…")
             failed = gates.check(self.cfg.repo, cand["candidate"])
@@ -259,8 +343,11 @@ class Harness:
         # your standing yes: a passing proof merges; anything protected is still left for you
         changed = git(self.cfg.repo, "diff", "--name-only", "--no-renames", cand["target_sha"], cand["candidate"]).splitlines()
         standing = freedom.on() and not any(under(p, self.cfg["policy"]["protected_paths"]) for p in changed)
-        out = merge.admit(self.cfg, cand, packet, scope, owner_approved=standing)
+        out = self.apply_current(lambda: merge.admit(self.cfg, cand, packet, scope, owner_approved=standing))
+        if out is None:
+            return "superseded"
         verdict = read_json(packet / "packet.json")["verdict"]
+        self.report("proof", verdict=verdict, packet=packet.name)
         self.say(f"proof {verdict}: {packet / 'summary.md'}\npreview: {packet / 'preview.png'}")
         if out["admitted"]:
             self.say("merged")
@@ -268,7 +355,9 @@ class Harness:
         self.say("not merged: " + "; ".join(out["reasons"]))
         if out["reasons"] == ["report-only: eligible, not merged"]:
             if self.ask("Proof passed. Merge it? [y/N] ").strip().lower() == "y":
-                done = merge.admit(self.cfg, cand, packet, scope, owner_approved=True)
+                done = self.apply_current(lambda: merge.admit(self.cfg, cand, packet, scope, owner_approved=True))
+                if done is None:
+                    return "superseded"
                 self.say("merged" if done["admitted"] else f"refused: {done['reasons']}")
                 return "merged" if done["admitted"] else "refused"
             return "eligible"
@@ -291,7 +380,8 @@ class Harness:
             self.say(f"not merged: you are mid-merge or switched branches. The work is in commit {commit[:12]}.")
             return "refused"
         try:
-            git(self.cfg.repo, "merge", "--no-edit", "-q", commit)
+            if self.apply_current(lambda: (git(self.cfg.repo, "merge", "--no-edit", "-q", commit), True)[1]) is None:
+                return "superseded"
         except RuntimeError as e:  # your own uncommitted or conflicting edits are never overwritten
             git(self.cfg.repo, "merge", "--abort", check=False)
             self.say(f"could not merge without touching your edits: {e}\nThe work is in commit {commit[:12]}.")
@@ -465,7 +555,7 @@ class Harness:
                 return self.command(line)
             outcome = self.turn(line)
             pending = len(improve.open_incidents(self.cfg))
-            if outcome and pending:
+            if self.current() and outcome and outcome != "superseded" and pending:
                 if self.auto or self.ask(f"{pending} unhandled failure(s). Fix them now? [Y/n] ").strip().lower() != "n":
                     self.improve()
         except claude.UsageLimit as e:

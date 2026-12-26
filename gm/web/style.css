@@ -213,3 +213,9 @@ img.shot{max-width:100%;border-radius:12px;margin:8px 12px;align-self:center}
 .msg .mdgap{height:8px}
 .msg code{font:12.5px "Cascadia Code",Consolas,monospace;background:rgba(255,255,255,.1);border-radius:5px;padding:1px 5px}
 .msg details summary{cursor:pointer;color:var(--faint);margin:6px 0}
+
+.live-note{white-space:pre-wrap;color:var(--dim)}
+.receipt{font-size:12px;padding:9px 12px}.receipt summary{cursor:pointer;font-weight:600}
+.receipt .plus,.receipt .minus{margin-left:8px;font-variant-numeric:tabular-nums}.receipt .plus{color:#80e3aa}.receipt .minus{color:#ff9396}
+.file-count{display:flex;justify-content:space-between;gap:12px;padding:6px 0;border-top:1px solid rgba(255,255,255,.09);overflow-wrap:anywhere}
+.receipt.usage{color:var(--faint);font-variant-numeric:tabular-nums}

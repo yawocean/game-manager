@@ -4,7 +4,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from . import reports, freedom, models, mcp, brain, claude, config, dashboard, floor, improve, loops, merge, picker, scheduler, scripts, side, skills
+from . import reports, freedom, models, mcp, brain, claude, config, dashboard, floor, improve, loops, merge, picker, quota, scheduler, scripts, side, skills
 from . import appstate
 from .appstate import Schedules, Store
 from .browser import Browser, normalize
@@ -82,7 +82,9 @@ class App:
                     "failures": len(improve.open_incidents(c)), "schedules": self.schedules.all()}
         if path == "/api/events":
             runner = self.store.get(q["session"])
-            return {"events": runner.meta["events"][int(q.get("since", 0)):], "status": runner.status()}
+            status = runner.status()
+            return {"events": runner.meta["events"][int(q.get("since", 0)):], "status": status,
+                    "active_since": runner.active_since, "progress": runner.progress() if status == "working" else ""}
         if path == "/api/search":
             found = brain.pages(repo())
             needle = q.get("q", "").lower()
@@ -159,7 +161,9 @@ class App:
         if path == "/api/loops":
             return {"loops": loops.load(repo())}
         if path == "/api/dashboard":
-            return dashboard.build(self.store, self.schedules, repo())
+            return {**dashboard.build(self.store, self.schedules, repo()),
+                    "quota_resumes": quota.scheduled(repo()), "quota_hold": quota.block(),
+                    "quota_windows": quota.observed()}
         if path == "/api/shot":
             return reports.picture(cfg(), q.get("branch", ""), q.get("name", ""))
         if path == "/api/floor":

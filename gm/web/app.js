@@ -360,7 +360,22 @@ function updateStatusbar() {
 
 function addEvent(log, ev) {
   if (ev.kind === 'you') log.append(h('div', {class: 'msg you'}, ev.text));
-  else if (ev.kind === 'ask') {
+  else if (ev.kind === 'changes') {
+    if (!ev.files.length) return;
+    const count = name => ev.files.reduce((n, f) => n + (f[name] || 0), 0);
+    log.append(h('details', {class: 'card receipt'}, h('summary', {}, `${ev.files.length} files changed`,
+      h('span', {class: 'plus'}, `+${count('added')}`), h('span', {class: 'minus'}, `−${count('deleted')}`)),
+      ev.files.map(f => h('div', {class: 'file-count'}, h('code', {}, f.path),
+        f.added == null ? h('span', {}, 'Binary') : h('span', {}, `+${f.added} / −${f.deleted}`))),
+      btn('View diff', () => showPane('diff', ev.branch))));
+  } else if (ev.kind === 'usage') {
+    log.append(h('div', {class: 'receipt usage'}, `${ev.model || 'Lead'} · ${ev.input_tokens.toLocaleString()} in · ${ev.output_tokens.toLocaleString()} out` +
+      (ev.cache_read_input_tokens ? ` · ${ev.cache_read_input_tokens.toLocaleString()} cache reads` : '') + ` · ${ev.seconds}s`));
+  } else if (ev.kind === 'proof') {
+    log.append(h('div', {class: 'card receipt'}, h('strong', {}, `Proof: ${ev.verdict}`), btn('View evidence', () => showPane('proof', ev.packet))));
+  } else if (ev.kind === 'steer' || ev.kind === 'progress') {
+    log.append(h('div', {class: 'msg live-note'}, ev.text));
+  } else if (ev.kind === 'ask') {
     const card = h('div', {class: 'card ask'}, h('h3', {}, 'Needs you'), ev.text);
     const answer = a => safe(async () => {
       const row = card.querySelector('.row'); row.remove();
@@ -400,8 +415,21 @@ async function poll(now) {
     const live = data.status === 'working', busy = log.querySelector('.working');
     $('#stop').hidden = !live && data.status !== 'waiting';
     if (!live) busy?.remove();
-    else if (!busy) log.append(h('div', {class: 'msg working shimmer'}, 'Working…'));
-    else if (data.events.length) log.append(busy);  // moved only when needed: a move restarts the shimmer
+    else {
+      const elapsed = Math.max(0, Date.now() / 1000 - (data.active_since || Date.now() / 1000));
+      const label = elapsed >= 60 ? `In progress · ${Math.floor(elapsed / 60)} min` : 'In progress';
+      const text = `${label}\n${data.progress || 'Waiting for the first worker update.'}`;
+      const card = busy || h('div', {class: 'msg working live-note'});
+      if (card.textContent !== text) card.textContent = text;
+      const slot = elapsed >= 600 ? 3 + Math.floor((elapsed - 600) / 600) : elapsed >= 300 ? 2 : elapsed >= 120 ? 1 : 0;
+      const seen = (log.dataset.progressMark || '').split(':');
+      if (String(data.active_since) !== seen[0]) log.dataset.progressMark = `${data.active_since}:0`;
+      if (slot > Number(log.dataset.progressMark.split(':')[1]) && data.active_since) {
+        log.dataset.progressMark = `${data.active_since}:${slot}`;
+        addEvent(log, {kind: 'progress', text: `Progress check · ${Math.floor(elapsed / 60)} min\n${data.progress}`});
+      }
+      if (!busy || data.events.length || card !== log.lastChild) log.append(card);
+    }
     if (stick || now) scroll.scrollTop = scroll.scrollHeight;
   } catch (e) { if (!S.offline && current()) toast(e.message, true); S.offline = true; }  // say it once, not every poll
   finally { polling = false; if (log !== $('#log')) poll(true); }

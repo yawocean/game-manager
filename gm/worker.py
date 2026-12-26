@@ -18,7 +18,7 @@ def main():
     prefix = " ".join(blender)
     prompt = (f"Brief:\n{json.dumps(brief, indent=2)}\n\nRun Blender headless as:\n"
               f"{' '.join(cfg.blender_argv('your_script.py', 'arg'))}\n"
-              "Keep throwaway scripts in ./scratch/ and delete them when done.")
+              "Save usable work to disk after each coherent step, even before the final report. Keep throwaway scripts in ./scratch/ and delete them when done.")
 
     def progress(_, tool, args):
         pool.emit("tool", tool=tool, target=str(args.get("file_path") or args.get("command") or "")[:120])
@@ -30,10 +30,15 @@ def main():
                f"{os.environ['GM_ARTIFACTS']} as shot-1.png, shot-2.png. If you cannot take one, say so; never draw or fake one. "
                "Then reply with a short plain-words report: what you did, how you checked it, what is left.")
     web = ("WebSearch", "WebFetch") if brief["role"] == "researcher" else ()
+    marker = Path(os.environ["GM_ARTIFACTS"], "quota-session")
+    resume = marker.read_text().strip() if marker.is_file() else None
+    if resume or Path(os.environ["GM_ARTIFACTS"], "quota-parked").exists():
+        prompt = ("Continue the same task after the usage reset. Inspect your saved workspace before "
+                  "repeating work, and retain completed steps.\n\n" + prompt)
     r = claude.run(prompt, cwd=".", model=role["id"], effort=role["effort"], system=SYSTEM,
                    tools=("Read", "Write", "Edit", "Glob", "Grep", "Bash", *web),
                    allowed=("Read", "Glob", "Grep", *web, f"Bash({prefix}:*)", "Bash(rm -r scratch:*)", *(f"Bash({c})" for c in wanted)),
-                   on_event=progress, skills=True, connect=True, also=[os.environ["GM_ARTIFACTS"]],  # gates judge the files; live app edits are outside them
+                   resume=resume, on_event=progress, skills=True, connect=True, also=[os.environ["GM_ARTIFACTS"]],  # gates judge the files; live app edits are outside them
                    ledger=cfg.state / "usage.jsonl", role=brief["role"])
     Path(os.environ["GM_ARTIFACTS"], "report.md").write_text(r.text or r.error, encoding="utf-8")
     print(r.text or r.error)
@@ -44,5 +49,11 @@ if __name__ == "__main__":
     try:
         sys.exit(main())
     except claude.UsageLimit as e:
+        from .util import atomic_write
+        from . import quota
+        if e.session_id:
+            atomic_write(Path(os.environ["GM_ARTIFACTS"], "quota-session"), e.session_id)
+        if not quota.block():
+            quota.observe({"status": "rejected"})
         print(f"USAGE_LIMIT {e}")
         sys.exit(75)

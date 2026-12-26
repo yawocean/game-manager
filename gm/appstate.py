@@ -3,7 +3,7 @@ import os, re, secrets, shutil, subprocess, threading, time
 from pathlib import Path
 
 from . import freedom, brain, claude, config, scheduler, side, setup
-from .harness import Harness
+from .harness import Harness, Revision, TURN
 from .util import read_json, write_json, git
 
 
@@ -38,24 +38,28 @@ class Runner:
         self.answer, self.stopping, self.stops = None, False, 0
         self.cond = threading.Condition()
         self.harness, self.thread = None, None
+        self.revision = None
+        self.active_since = None
+        self._progress_cache = (None, 0, "")
 
-    def add(self, kind, text):
+    def add(self, kind, text, **data):
         with self.store.lock:
-            self.meta["events"].append({"kind": kind, "text": str(text), "t": time.time()})
+            self.meta["events"].append({"kind": kind, "text": str(text), "t": time.time(), **data})
             self.meta["updated"] = time.time()
             self.store.save(self.meta)
 
     def status(self):
         if self.question:
             return "waiting"
-        if self.busy or (self.harness and self.harness.running()):
+        if self.busy or self.pending or (self.harness and self.harness.running()):
             return "working"
         return self.meta.get("status", "idle")
 
     def _harness(self):
         if not self.harness:
-            h = Harness(self.meta["repo"], ask=self.ask, say=lambda t: self.add("gm", t))
+            h = Harness(self.meta["repo"], ask=self.ask, say=lambda t: self.add("gm", t) if self.harness is None or self.harness.current() else None)
             h.session = self.meta.get("lead_session")
+            h.report = lambda kind, **data: self.add(kind, "", **data)
             h.lock = RepoLock(self.store.repo_lock(self.meta["repo"]), lambda: self.stopping)
             h.background = True
             self.harness = h
@@ -105,6 +109,32 @@ class Runner:
                 self.answer = text
                 self.cond.notify_all()
                 return
+        # Mid-task messages must not go through the front desk or sit behind the old job.
+        command = text.strip().lower()
+        if self.revision and not self.busy and not self.pending and not (self.harness and self.harness.running()):
+            self.revision = None
+            self.active_since = None
+        if self.revision and not self.meta.get("parent"):
+            if re.fullmatch(r"(?:/status|status|progress|what(?:'s| is) (?:the )?(?:progress|status|happening|going on)|what are you (?:doing|working on)|how(?:'s| is) it going)[?!.]*", command):
+                self.add("progress", self.progress(fresh=True))
+                return
+            if not command.startswith("/"):
+                with self.cond:
+                    old = self.revision
+                    if old:
+                        old.supersede()
+                        r = Revision(old.original, (*old.updates, text))
+                        self.revision = r
+                        self.pending = [p for p in self.pending if not isinstance(p, Revision)]
+                        self.pending.insert(0, r)
+                        # A correction is not approval to run or merge the superseded plan.
+                        if self.question:
+                            self.answer = "n"
+                        self.add("steer", "Got it. I’m replacing the old instructions with your update.")
+                        if self.thread and self.busy:
+                            claude.cancel(self.thread.ident)
+                        self.cond.notify_all()
+                        return
         if self.store.front and not text.startswith("/") and not self.meta.get("parent"):
             threading.Thread(target=self.greet, args=(text,), daemon=True).start()
         else:
@@ -127,7 +157,12 @@ class Runner:
 
     def queue(self, text):
         with self.cond:
-            self.pending.append(text)
+            item = text
+            if not text.startswith("/") and not self.meta.get("parent"):
+                item = Revision(text)
+                if self.revision is None:
+                    self.revision = item
+            self.pending.append(item)
             self.cond.notify_all()
             if not self.thread:
                 self.thread = threading.Thread(target=self.work, daemon=True)
@@ -138,8 +173,14 @@ class Runner:
             with self.cond:
                 while not self.pending:
                     self.cond.wait()
-                line = self.pending.pop(0)
+                item = self.pending.pop(0)
+                revision = item if isinstance(item, Revision) else None
                 self.busy, self.stopping = True, False
+                if revision:
+                    self.revision = revision
+                    self.active_since = time.time()
+                line = revision.prompt() if revision else item
+            token = TURN.set(revision)
             try:
                 if self.meta.get("parent"):
                     self.side_turn(line)
@@ -159,13 +200,21 @@ class Runner:
                 if line.split()[0] == "/auto" and h.auto != auto:
                     self.meta["auto"] = h.auto
                 failed = any(e["text"].startswith(("error:", "failed:", "subscription usage limit")) for e in self.meta["events"][before:])
-                self.meta.update(lead_session=h.session, status="error" if failed else "done")
+                self.meta["lead_session"] = h.session
+                if not revision or not revision.cancelled.is_set():
+                    self.meta["status"] = "error" if failed else "done"
             except Exception as e:
-                self.add("gm", f"error: {e}")
-                self.meta["status"] = "error"
+                if not revision or not revision.cancelled.is_set():
+                    self.add("gm", f"error: {e}")
+                    self.meta["status"] = "error"
             finally:
-                self.busy = False
-                self.store.save(self.meta)
+                TURN.reset(token)
+                with self.cond:
+                    self.busy = False
+                    if self.revision is revision and not (self.harness and self.harness.running()):
+                        self.revision = None
+                        self.active_since = None
+                    self.store.save(self.meta)
 
     def side_turn(self, line):
         data = side.reply(self.meta, line)
@@ -180,9 +229,46 @@ class Runner:
             self.add("gm", f"  · passed to the Lead: {note}")
         self.meta["status"] = "done"
 
+    def progress(self, fresh=False):
+        revision, sampled, text = self._progress_cache
+        if not fresh and revision is self.revision and time.monotonic() - sampled < 1.5:
+            return text
+        text = self._read_progress()
+        self._progress_cache = (self.revision, time.monotonic(), text)
+        return text
+
+    def _read_progress(self):
+        """Report the last thing we actually observed, never an invented percent complete."""
+        from .floor import last_event
+        r = self.revision
+        repo = self.meta["repo"]
+        updates = []
+        if r:
+            with r.lock:
+                branches = tuple(r.branches)
+            jobs = scheduler.from_config(config.load(repo)).snapshot()["jobs"]
+            for branch in sorted(branches):
+                jid = branch.removeprefix("gm/")
+                attempts = [j for j in jobs.values() if j.get("branch") == branch]
+                state = (attempts[-1] if attempts else jobs.get(jid, {})).get("state")
+                if not state:
+                    continue
+                hit = last_event(config.load(repo).state / "guests" / jid / "artifacts" / "events.jsonl")
+                detail = " ".join(str(hit.get(k) or "") for k in ("tool", "target")).strip()
+                updates.append(f"{jid.split('/')[-1]}: {state}" + (f" · last action: {detail[:140]}" if detail else ""))
+        if updates:
+            return "\n".join(updates[:8])
+        last = next((e["text"].strip() for e in reversed(self.meta["events"])
+                     if e["kind"] == "gm" and e["t"] >= (self.active_since or 0)
+                     and not e["text"].startswith(("  start", "  done"))), "")
+        return f"Last update: {last[:260]}" if last else "The agent is still working. It hasn’t reported a new action yet."
+
     def stop(self):
         with self.cond:
             self.pending.clear()
+            if self.revision:
+                self.revision.supersede()
+                self.revision = None
             self.stopping = True
             self.stops += 1
         if self.thread:

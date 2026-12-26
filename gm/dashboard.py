@@ -2,7 +2,7 @@
 merge journal, usage and sessions. No model calls."""
 from pathlib import Path
 
-from . import brain, claude, config, merge, scheduler
+from . import brain, claude, config, merge, quota, scheduler
 from .util import read_json
 
 ACTIVE = ("queued", "granted", "running")
@@ -10,7 +10,9 @@ ACTIVE = ("queued", "granted", "running")
 
 def tasks(cfg):
     jobs = scheduler.from_config(cfg).snapshot()
-    by_branch = {j["branch"]: (key, j) for key, j in jobs["jobs"].items()}
+    order = lambda item: int(item[0].rsplit("~", 1)[-1]) if "~" in item[0] else 0
+    by_branch = {j["branch"]: (key, j) for key, j in sorted(jobs["jobs"].items(), key=order)}
+    parked = {(r["job"], task) for r in quota.scheduled(cfg.repo) for task in r["tasks"]}
     why = {e["job"]: e.get("why", e["kind"]) for e in jobs["events"]}
     out = []
     for path in sorted((cfg.state / "plans").glob("*.json"), key=lambda p: -p.stat().st_mtime):
@@ -19,7 +21,8 @@ def tasks(cfg):
             key, job = by_branch.get(branch, ("", {}))
             out.append({"job": path.stem, "id": t["id"], "role": t.get("role", ""), "brief": t.get("brief", ""),
                         "paths": t.get("owned_paths", []), "branch": branch, "when": path.stat().st_mtime,
-                        "state": job.get("state", "planned"), "last": why.get(key, "")})
+                        "state": "waiting for limit" if (path.stem, t["id"]) in parked else job.get("state", "planned"),
+                        "last": why.get(key, "")})
     return out
 
 
