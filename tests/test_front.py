@@ -33,3 +33,18 @@ def test_talk_is_answered_at_once_and_work_goes_to_the_lead(tmp_path, monkeypatc
     app.store.front = front.Front(app, Warm("TASK"))
     runner.send("fix the saddle")
     assert wait(lambda: handed == ["fix the saddle"]) and any(t.startswith("On it") for t in texts())
+
+
+def test_each_session_has_its_own_desk_that_knows_its_work(tmp_path):
+    from gm import config
+    from gm.util import write_json
+    setup.init(tmp_path / "game")
+    app = ui.App(tmp_path / "game")
+    a, b = (app.store.runners[app.act("new_session", {"game": g})["id"]] for g in ("Pony", "Reef"))
+    write_json(config.load(tmp_path / "game").state / "plans" / "j-1.json", {"tasks": [
+        {"id": "saddle", "role": "fixer", "brief": "Fix the saddle.\n\ntechnical", "owned_paths": ["assets/pony/x"]}]})
+    desk = front.Front(app)
+    assert desk.desk(a.meta["id"])[0] is not desk.desk(b.meta["id"])[0]
+    assert desk.desk(a.meta["id"]) is desk.desk(a.meta["id"])
+    said = desk.context(a)
+    assert "Fix the saddle." in said and "project pony" in said and "Latest commits" in said

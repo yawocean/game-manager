@@ -2,44 +2,90 @@
 and workers carry on. It can only talk. Anything that needs work goes to the Lead."""
 import threading
 
-from . import config, scheduler, voice
+from . import brain, config, reports, scheduler, voice
+from .util import git, read_json
 
 SYSTEM = """You are Yak, the owner's assistant at the front desk. You cannot read files, run anything
 or change anything. You get the recent chat and what the workers are doing, then the owner's new
-message. If you can answer it truthfully from those (small talk, what is happening, who is doing
-what, how to use Yak), answer in at most four short plain sentences. Otherwise, and for any request
+message. You also get this session's worker tasks and reports, its project memory and latest
+commits. If you can answer truthfully from those (small talk, what is happening, who is doing what,
+what was finished, what the project notes say, how to use Yak), answer in at most four short plain sentences. Otherwise, and for any request
 to make, fix, check, look up or change something, reply with exactly TASK and nothing else. Never
 claim work is done unless the chat says so. If unsure, reply TASK."""
 
 
+def knows(runner):
+    """What this session has going on: its own tasks, their reports, its brain, what has landed."""
+    repo, parts = runner.meta["repo"], []
+    try:
+        cfg = config.load(repo)
+        jobs = scheduler.from_config(cfg).snapshot()["jobs"]
+        mine = set(runner.harness.jobs) if runner.harness else set()
+        work = []
+        plans = sorted((cfg.state / "plans").glob("*.json"), key=lambda p: p.stat().st_mtime)
+        for path in plans[-6:]:
+            for t in read_json(path)["tasks"]:
+                branch = f"gm/{path.stem}/{t['id']}"
+                ours = branch in mine or any(f"assets/{runner.meta.get('game')}/" in p for p in t.get("owned_paths", []))
+                if mine and not ours:  # another session's crew
+                    continue
+                state = jobs.get(f"{path.stem}/{t['id']}", {}).get("state", "planned")
+                line = f"- {t['id']} ({t.get('role', 'worker')}, {state}): {t['brief'].split(chr(10) * 2)[0][:300]}"
+                report = reports.text(cfg, branch)
+                work.append(line + (f"\n  report: {report[:400]}" if report else ""))
+        parts.append("Worker tasks, newest last:\n" + ("\n".join(work[-8:]) or "none"))
+        with brain.use(runner.meta.get("brain", "")):
+            pages = sorted(brain.pages(repo).values(), key=lambda p: p["path"].stat().st_mtime)[-12:]
+        parts.append("Project memory:\n" + "\n".join(f"- {p['title']}: {p['summary'][:160]}" for p in pages))
+        parts.append("Latest commits:\n" + git(repo, "log", "--oneline", "-8"))
+    except (OSError, ValueError, KeyError, RuntimeError) as e:  # still answer from the chat
+        parts.append(f"(some project state could not be read: {e})")
+    return "\n".join(parts)[-6000:]
+
+
 class Front:
+    """One front desk for each session, so none of them mixes up another's project."""
+
     def __init__(self, app, warm=None):
-        self.warm = warm or voice.Warm(app, "utility", SYSTEM)
-        self.lock = threading.Lock()
+        self.app, self.fixed = app, warm
+        self.desks, self.spare, self.lock = {}, None, threading.Lock()
+
+    def make(self):
+        return self.fixed or voice.Warm(self.app, "utility", SYSTEM)
 
     def start(self):
+        """Keep one desk warm, so a session's first message does not wait for it."""
         try:
+            warm = self.make()
+            if not self.fixed:
+                warm.start()
             with self.lock:
-                self.warm.start()
+                self.spare = warm
         except Exception as e:  # without it, messages simply go straight to the Lead
             print(f"front desk off: {e}", flush=True)
+
+    def desk(self, session):
+        with self.lock:
+            if session not in self.desks:
+                warm, self.spare = self.spare, None
+                self.desks[session] = (warm or self.make(), threading.Lock())
+                if warm and not self.fixed:
+                    threading.Thread(target=self.start, daemon=True).start()
+            return self.desks[session]
 
     def context(self, runner):
         said = [f"{'owner' if e['kind'] == 'you' else 'yak'}: {e['text'][:300]}" for e in list(runner.meta["events"])
                 if e["kind"] in ("you", "gm") and not e["text"].startswith("  ")][-10:]
-        try:
-            jobs = scheduler.from_config(config.load(runner.meta["repo"])).snapshot()["jobs"]
-            work = [f"{name}: {j.get('state')}" for name, j in list(jobs.items())[-8:]]
-        except (OSError, ValueError):
-            work = []
         lead = "the Lead is working on an earlier request" if runner.busy else "the Lead is free"
-        return "Recent chat:\n" + "\n".join(said) + f"\nWorkers ({lead}):\n" + ("\n".join(work) or "none")
+        return (f"Session: {runner.meta.get('title')} (project {runner.meta.get('game') or 'this folder'}); {lead}.\n"
+                f"{knows(runner)}\nRecent chat:\n" + "\n".join(said))
 
     def answer(self, runner, text):
         """What to say now, or None when the Lead has to take it."""
         try:
-            with self.lock:
-                reply = self.warm.ask(f"{self.context(runner)}\n\nOwner's new message:\n{text}", lambda piece: None)
+            warm, lock = self.desk(runner.meta["id"])
+            with lock:
+                reply = warm.ask(f"{self.context(runner)}\n\nOwner's new message:\n{text}", lambda piece: None)
         except Exception as e:
             print(f"front desk: {e}", flush=True)
             return None
