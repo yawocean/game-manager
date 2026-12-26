@@ -156,6 +156,7 @@ class Warm:
     def __init__(self, app, role="utility", system=SYSTEM):
         self.app, self.proc, self.turns = app, None, 0
         self.role, self.system = role, system
+        self.wait, self.limit = 90, None  # seconds for one answer; turns before a fresh process
 
     def start(self):
         cfg = config.load(self.app.store.repo())
@@ -175,23 +176,28 @@ class Warm:
         self.turns = 0
 
     def ask(self, text, on_text):
-        if not self.proc or self.proc.poll() is not None or self.turns >= (4 if self.system == control.SYSTEM else 20):  # keep context small
+        if not self.proc or self.proc.poll() is not None or self.turns >= (self.limit or (4 if self.system == control.SYSTEM else 20)):  # keep context small
             self.close()
             self.start()
         self.turns += 1
-        self.proc.stdin.write(json.dumps({"type": "user", "message": {"role": "user", "content": text}}) + "\n")
-        self.proc.stdin.flush()
-        for line in self.proc.stdout:
-            event = json.loads(line) if line.startswith("{") else {}
-            if event.get("type") == "stream_event":
-                delta = event["event"].get("delta", {})
-                if delta.get("type") == "text_delta":
-                    on_text(delta["text"])
-            elif event.get("type") == "result":
-                if event.get("is_error"):
-                    raise RuntimeError(str(event.get("result"))[:200])
-                return event.get("result", "").strip()
-        raise RuntimeError("Claude stopped")
+        stalled = threading.Timer(self.wait, self.proc.kill)  # a silent CLI must not hang the chat
+        stalled.start()
+        try:
+            self.proc.stdin.write(json.dumps({"type": "user", "message": {"role": "user", "content": text}}) + "\n")
+            self.proc.stdin.flush()
+            for line in self.proc.stdout:
+                event = json.loads(line) if line.startswith("{") else {}
+                if event.get("type") == "stream_event":
+                    delta = event["event"].get("delta", {})
+                    if delta.get("type") == "text_delta":
+                        on_text(delta["text"])
+                elif event.get("type") == "result":
+                    if event.get("is_error"):
+                        raise RuntimeError(str(event.get("result"))[:200])
+                    return event.get("result", "").strip()
+            raise RuntimeError("Claude stopped")
+        finally:
+            stalled.cancel()
 
     def close(self):
         if self.proc and self.proc.poll() is None:

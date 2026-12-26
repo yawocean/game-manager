@@ -51,7 +51,11 @@ class Front:
         self.desks, self.spare, self.lock = {}, None, threading.Lock()
 
     def make(self):
-        return self.fixed or voice.Warm(self.app, "utility", SYSTEM)
+        if self.fixed:
+            return self.fixed
+        warm = voice.Warm(self.app, "utility", SYSTEM)
+        warm.wait, warm.limit = 20, 4  # each message carries its context, so keep the history short
+        return warm
 
     def start(self):
         """Keep one desk warm, so a session's first message does not wait for it."""
@@ -72,6 +76,12 @@ class Front:
                 if warm and not self.fixed:
                     threading.Thread(target=self.start, daemon=True).start()
             return self.desks[session]
+
+    def close(self, session):
+        with self.lock:
+            desk = self.desks.pop(session, None)
+        if desk and hasattr(desk[0], "close"):
+            desk[0].close()
 
     def context(self, runner):
         said = [f"{'owner' if e['kind'] == 'you' else 'yak'}: {e['text'][:300]}" for e in list(runner.meta["events"])

@@ -35,7 +35,7 @@ class Runner:
     def __init__(self, store, meta):
         self.store, self.meta = store, meta
         self.pending, self.busy, self.question = [], False, None
-        self.answer, self.stopping = None, False
+        self.answer, self.stopping, self.stops = None, False, 0
         self.cond = threading.Condition()
         self.harness, self.thread = None, None
 
@@ -100,7 +100,8 @@ class Runner:
         if self.meta["title"] == "New session" and not text.startswith("/"):
             self.meta["title"] = text.strip().splitlines()[0][:60]
         with self.cond:
-            if self.question and self.answer is None:
+            yes_no = self.question and "[y/n]" in self.question.lower()
+            if self.question and self.answer is None and (not yes_no or text.strip().lower() in ("y", "n", "yes", "no")):
                 self.answer = text
                 self.cond.notify_all()
                 return
@@ -111,7 +112,10 @@ class Runner:
 
     def greet(self, text):
         """Answer at once if it is only talk; else say so and give it to the Lead."""
+        stops = self.stops
         reply = self.store.front.answer(self, text)
+        if stops != self.stops:  # Stop was pressed while we were reading it
+            return
         if reply:
             self.add("gm", reply)
             with self.store.lock:  # the Lead hears about it on its next turn
@@ -180,6 +184,7 @@ class Runner:
         with self.cond:
             self.pending.clear()
             self.stopping = True
+            self.stops += 1
         if self.thread:
             claude.cancel(self.thread.ident)
         if self.harness:
@@ -284,6 +289,8 @@ class Store:
         with self.lock:
             for gone in [sid, *(i for i, r in self.runners.items() if r.meta.get("parent") == sid)]:
                 del self.runners[gone]
+                if self.front:
+                    self.front.close(gone)
                 (self.dir / "sessions" / f"{gone}.json").unlink(missing_ok=True)
 
     def listing(self):
