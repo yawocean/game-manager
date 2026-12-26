@@ -64,7 +64,8 @@ def run(prompt, *, cwd, model, effort, tools=(), allowed=(), schema=None, resume
                  "--permission-mode", "acceptEdits"]
     if full:
         argv += ["--permission-mode", "bypassPermissions"]
-        system = f"{system}\n\n{freedom.NOTE}" if system else freedom.NOTE
+        note = freedom.LEAD_NOTE if role == "lead" else freedom.NOTE
+        system = f"{system}\n\n{note}" if system else note
     if schema:
         argv += ["--json-schema", json.dumps(schema)]
     if resume:

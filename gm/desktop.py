@@ -3,7 +3,7 @@ import subprocess, sys, threading
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
-from . import osproc, single, ui
+from . import front, osproc, single, ui
 from .config import TOOL_ROOT
 
 
@@ -55,6 +55,8 @@ def serve(repo, talk=False):
         single.show_running()
         return 0
     app = ui.App(repo)
+    app.store.front = front.Front(app)
+    threading.Thread(target=app.store.front.start, daemon=True).start()  # warm before you type
     server = ThreadingHTTPServer(("127.0.0.1", 0), ui.handler(app))  # private, this window only
     app.browser.blocked_port = server.server_port
     threading.Thread(target=app.schedules.loop, daemon=True).start()

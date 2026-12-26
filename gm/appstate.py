@@ -104,6 +104,25 @@ class Runner:
                 self.answer = text
                 self.cond.notify_all()
                 return
+        if self.store.front and not text.startswith("/") and not self.meta.get("parent"):
+            threading.Thread(target=self.greet, args=(text,), daemon=True).start()
+        else:
+            self.queue(text)
+
+    def greet(self, text):
+        """Answer at once if it is only talk; else say so and give it to the Lead."""
+        reply = self.store.front.answer(self, text)
+        if reply:
+            self.add("gm", reply)
+            with self.store.lock:  # the Lead hears about it on its next turn
+                self.meta.setdefault("notes", []).append(f"(front desk) owner said: {text[:200]} | told: {reply[:200]}")
+        else:
+            self.add("gm", "On it. You can keep talking to me." if not self.busy else
+                     "Got it. The Lead will take that next.")
+            self.queue(text)
+
+    def queue(self, text):
+        with self.cond:
             self.pending.append(text)
             self.cond.notify_all()
             if not self.thread:
@@ -180,6 +199,7 @@ class Store:
         (self.dir / "sessions").mkdir(parents=True, exist_ok=True)
         self.lock = threading.RLock()
         self.runners, self.locks = {}, {}
+        self.front = None  # the app sets one up; without it every message goes to the Lead
         self.settings = read_json(self.dir / "app.json", {"repos": []})
         self.default = self.add_repo(repo) if repo else None  # the repo Yak was opened on
         for path in (self.dir / "sessions").glob("*.json"):

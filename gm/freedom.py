@@ -8,6 +8,10 @@ NOTE = ("The owner has turned on full access: you may edit files and run command
         "is the quickest way, despite anything above saying you cannot. Do not delete or overwrite "
         "work you did not make unless the request needs it, and say what you changed.")
 
+LEAD_NOTE = ("The owner has turned on full access. You still do not do the work yourself: answer, or "
+             "give it to workers as tasks, and return quickly. Use tools only to read what you need to "
+             "plan. Edit or run something yourself only when the owner explicitly tells you to.")
+
 
 def on():
     return read_json(appstate.home() / "access.json", {}).get("full", False) is True
