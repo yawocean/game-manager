@@ -29,6 +29,9 @@ class Guest:
         if self.root.exists():
             self.root.rename(self.root.with_name(f"{task.id}.{time.time_ns()}"))  # keep, don't wipe
         export_tree(cfg.repo, base, self.src)
+        # as handed over: line-ending settings can make the bytes differ from git's copy
+        self.before = {p.relative_to(self.src).as_posix(): file_digest(p)
+                       for p in self.src.rglob("*") if p.is_file() and not p.is_symlink()}
         self.artifacts.mkdir()
         (self.root / "home").mkdir()
         write_json(self.root / "brief.json",
@@ -75,7 +78,8 @@ class Guest:
         base = dict()
         for line in git(self.cfg.repo, "ls-tree", "-r", self.base).splitlines():
             meta, path = line.split("\t", 1)
-            base[path] = meta.split()[2]
+            if not meta.startswith("160000"):  # a nested git folder is not a file a worker can change
+                base[path] = meta.split()[2]
         out, present = [], set()
         for p in sorted(self.src.rglob("*")):
             rel = p.relative_to(self.src).as_posix()
@@ -83,9 +87,9 @@ class Guest:
                 if rel not in base:
                     raise PermissionError(f"symlink from guest refused: {rel}")
                 present.add(rel)
-            elif p.is_file() and "__pycache__" not in rel and not rel.startswith("scratch/") and not rel.endswith(".blend1"):
+            elif p.is_file() and "__pycache__" not in rel and not rel.startswith("scratch/") and not rel.endswith(".blend1") and not rel.startswith("gate-build."):
                 present.add(rel)
-                if git(self.cfg.repo, "hash-object", "--no-filters", str(p)) != base.get(rel):
+                if self.before.get(rel) != file_digest(p) and git(self.cfg.repo, "hash-object", "--no-filters", str(p)) != base.get(rel):
                     out.append(rel)
         deleted = sorted(set(base) - present)
         return out, deleted

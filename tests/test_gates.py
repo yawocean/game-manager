@@ -150,3 +150,21 @@ def test_worker_notes_show_up_in_this_sessions_brain_graph(tmp_path):
         found = brain.graph(repo)
     assert {n["title"] for n in found["nodes"]} >= {"How riding works", "Job j-1"} and found["edges"]
     assert "Job j-1" not in {n["title"] for n in brain.graph(repo)["nodes"]}  # not the main brain
+
+
+def test_workers_cope_with_accents_line_endings_and_nested_git_folders(tmp_path):
+    from gm import config, pool, setup
+    from gm.contracts import Task
+    repo = tmp_path / "game"
+    setup.init(repo)
+    (repo / ".gitattributes").write_bytes(b"*.lua text eol=crlf\n")
+    (repo / "é.lua").write_bytes(b"a\nb\n")
+    inner = repo / "inner"
+    inner.mkdir()
+    for args in (("init", "-q"), ("config", "user.email", "t@t"), ("config", "user.name", "t"), ("commit", "-qm", "i", "--allow-empty")):
+        git(inner, *args)
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "odd files")
+    task = Task(id="a", brief="b", owned_paths=("src/",), artifacts=("src/x",), criteria=("c",), if_blocked="stop")
+    guest = pool.Guest(config.load(repo), "j", task, git(repo, "rev-parse", "HEAD"))
+    assert guest.changes() == ([], [])

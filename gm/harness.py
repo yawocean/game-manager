@@ -106,10 +106,17 @@ class Harness:
         write_json(self.cfg.state / "lead.json", {"session": self.session})
         return r.data
 
+    def branch(self):
+        return git(self.cfg.repo, "rev-parse", "--abbrev-ref", "HEAD")
+
+    def merging(self):
+        """The owner is in the middle of a merge: leave the folder alone."""
+        return bool(git(self.cfg.repo, "rev-parse", "-q", "--verify", "MERGE_HEAD", check=False))
+
     def commit(self, why):
         """Full access: save whatever is in the project, so workers start from it and nothing is lost."""
         with GIT[str(self.cfg.repo)]:
-            if freedom.on() and git(self.cfg.repo, "status", "--porcelain"):
+            if freedom.on() and not self.merging() and git(self.cfg.repo, "status", "--porcelain"):
                 try:
                     git(self.cfg.repo, "add", "-A")
                     git(self.cfg.repo, "commit", "-q", "-m", f"Yak: {why}")
@@ -204,8 +211,8 @@ class Harness:
                    {"recipe": recipe, "tasks": [t.__dict__ for t in tasks]})
         sched = scheduler.from_config(self.cfg)
         self.jobs = [*self.jobs, *(f"gm/{job}/{t.id}" for t in tasks)]
-        # full access works on the branch you are on, like Claude Code; otherwise on main
-        target = git(self.cfg.repo, "rev-parse", "--abbrev-ref", "HEAD") if freedom.on() else "main"
+        # like Claude Code, on whatever branch you are on
+        target = self.branch()
         self.commit("before workers")
         base = worktrees.pin_base(self.cfg.repo, target)
         try:
@@ -272,6 +279,9 @@ class Harness:
         if not freedom.on() and self.ask(f"{state} Merge into your project? [y/N] ").strip().lower() != "y":
             self.say(f"not merged; the work is in commit {commit[:12]}")
             return "eligible"
+        if self.merging() or cand.get("target") not in (None, self.branch()):
+            self.say(f"not merged: you are mid-merge or switched branches. The work is in commit {commit[:12]}.")
+            return "refused"
         try:
             git(self.cfg.repo, "merge", "--no-edit", "-q", commit)
         except RuntimeError as e:  # your own uncommitted or conflicting edits are never overwritten
@@ -289,7 +299,7 @@ class Harness:
             return []
         model, effort = self.model("workflow")
         name = f"fix-{int(time.time()) % 100000}"
-        base = worktrees.pin_base(self.cfg.repo)
+        base = worktrees.pin_base(self.cfg.repo, self.branch())
         _, wt = worktrees.add(self.cfg, "improve", name, base)
         brief = [{k: i[k] for k in ("id", "requirement", "reproduction", "count", "suggested")}
                  for i in pending]
@@ -339,11 +349,11 @@ class Harness:
         if self.ask(f"Improvement proven in {wt}. Merge it? [y/N] ").strip().lower() != "y":
             return False
         try:
-            merge._advance(self.cfg, "main", git(wt, "rev-parse", "HEAD"), base)
+            merge._advance(self.cfg, self.branch(), git(wt, "rev-parse", "HEAD"), base)
         except RuntimeError as e:
             self.say(f"not merged: {e}")
             return False
-        merge.journal(self.cfg, "shipped", candidate=name, rollback_to=base, target="main")
+        merge.journal(self.cfg, "shipped", candidate=name, rollback_to=base, target=self.branch())
         return True
 
     # -- second brain -------------------------------------------------------------------------

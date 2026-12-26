@@ -108,7 +108,7 @@ class App:
         if path == "/api/branches":
             names = git(repo(), "for-each-ref", "--sort=committerdate", "--format=%(refname:short)",
                         "refs/heads/gm").splitlines()
-            return {"current": git(repo(), "branch", "--show-current") or "a detached commit", "target": "main",
+            return {"current": git(repo(), "branch", "--show-current") or "a detached commit", "target": git(repo(), "branch", "--show-current") or "main",
                     "dirty": bool(git(repo(), "status", "--porcelain", "--untracked-files=no")),
                     "branches": names}
         if path == "/api/diff":
