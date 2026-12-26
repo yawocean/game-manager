@@ -259,7 +259,7 @@ function sessionView(body) {
   area.oninput = () => { S.drafts[id] = area.value; if (area.value !== '/') closeMenu(); area.style.height = 'auto'; area.style.height = area.scrollHeight + 'px'; };
   // keeps what is already typed or attached as the command's argument
   const insert = text => { const rest = area.value === '/' ? '' : area.value; set(rest ? text.trimEnd() + ' ' + rest : text); area.focus(); };
-  const commands = [['/details', 'Show or hide the working details'], ['/ingest ', 'Add a file to the second brain'], ['/keep ', 'Save the last answer to the brain'], ['/lint', 'Check the wiki'],
+  const commands = [['/do ', 'Quick: one Claude does it directly, no workers'], ['/details', 'Show or hide the working details'], ['/ingest ', 'Add a file to the second brain'], ['/keep ', 'Save the last answer to the brain'], ['/lint', 'Check the wiki'],
     ['/improve', 'Fix open failures'], ['/fails', 'Failures and timings'], ['/usage', 'Tokens per role'], ['/status', 'Workers'], ['/digest', 'Shipped and prevented'], ['/new', 'Fresh Lead memory']];
   const commandMenu = safe(async (anchor, takeFocus) => {
     const {skills} = await get('/api/skills', {repo: repo()});

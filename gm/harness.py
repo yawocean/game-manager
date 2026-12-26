@@ -16,6 +16,12 @@ TEXT, LIST = {"type": "string"}, {"type": "array", "items": {"type": "string"}}
 GIT = collections.defaultdict(threading.RLock)
 
 
+SOLO_SYSTEM = """You are working directly in the owner's project with every tool. Do the task yourself,
+quickly. For anything repetitive (checking, converting, building, placing many things) write a small
+Python script under tools/, run it, and keep it for next time; look there first. Finish with a few
+plain sentences on what changed and how you checked it."""
+
+
 LEAD_SCHEMA = obj(reply=TEXT, job=TEXT, recipe=TEXT, tasks={"type": "array", "items": obj(
     id=TEXT, brief=TEXT, role={"type": "string", "enum": ["builder", "fixer", "researcher", "utility", "workflow"]},
     deps=LIST, owned_paths=LIST, artifacts=LIST, criteria=LIST, if_blocked=TEXT)})
@@ -38,7 +44,9 @@ I am five"): three or four short sentences on what will be made or fixed, why it
 and how we will know it worked. No file names or jargon there. Then a blank line, then the full
 technical brief, with the detail a worker needs.
 Each task id is one plain word saying what it does (lowercase), such as visuals, combat or docs; never
-t1 or t2. Workers must never write under brain/: ask for notes in notes/, and the engine files them
+t1 or t2. Be fast: one worker for a small job, more only for work that is truly independent. Tell
+workers to reuse the scripts in tools/, and for repetitive work to write one there and run it rather
+than doing it by hand. Workers must never write under brain/: ask for notes in notes/, and the engine files them
 into the second brain (the graph the owner sees). Workers run in the background while you keep talking with the owner, so a new request can
 become new workers at once."""
 FIX_SCHEMA = obj(note=TEXT, resolutions={"type": "array", "items": obj(
@@ -391,13 +399,33 @@ class Harness:
         self.say(f"saved [[{name}]]")
 
     # -- REPL --------------------------------------------------------------------------------
+    def do(self, task):
+        """One Claude with every tool, straight in the project: no plan, no copies. The quick way."""
+        if not task:
+            return self.say("Say what to do after /do.")
+        if not freedom.on():
+            return self.say("error: /do needs full access: run `python -m gm access full`")
+        model, effort = self.model("fixer")
+        where = self.cfg.state / "solo.json"
+        self.commit("before /do")
+        r = claude.run(task, cwd=self.cfg.repo, model=model, effort=effort, system=SOLO_SYSTEM, skills=True,
+                       connect=True, resume=read_json(where, {}).get("session"),
+                       on_event=lambda _, tool, args: self.say(f"  · {tool} {args.get('file_path') or args.get('pattern') or ''}"),
+                       ledger=self.cfg.state / "usage.jsonl", role="solo")
+        if r.session_id:
+            write_json(where, {"session": r.session_id})
+        self.commit(f"/do {task[:50]}")
+        self.say(r.text if r.ok else f"error: {r.error}")
+
     def command(self, line):
         name, _, arg = line[1:].partition(" ")
         sched = scheduler.from_config(self.cfg)
         if name in ("quit", "exit"):
             return False
         if name == "help":
-            self.say("/ingest FILE  /keep TITLE  /lint  /improve  /fails  /usage  /status  /digest  /auto  /stop BRANCH  /pause  /resume  /new  /quit")
+            self.say("/do TASK  /ingest FILE  /keep TITLE  /lint  /improve  /fails  /usage  /status  /digest  /auto  /stop BRANCH  /pause  /resume  /new  /quit")
+        elif name == "do":
+            self.do(arg.strip())
         elif name == "ingest":
             self.ingest(arg.strip())
         elif name == "keep":

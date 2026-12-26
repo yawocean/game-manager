@@ -168,3 +168,18 @@ def test_workers_cope_with_accents_line_endings_and_nested_git_folders(tmp_path)
     task = Task(id="a", brief="b", owned_paths=("src/",), artifacts=("src/x",), criteria=("c",), if_blocked="stop")
     guest = pool.Guest(config.load(repo), "j", task, git(repo, "rev-parse", "HEAD"))
     assert guest.changes() == ([], [])
+
+
+def test_do_runs_one_claude_straight_in_the_project(tmp_path, monkeypatch):
+    from gm import claude, freedom, harness
+    from gm.demo import make_sandbox
+    repo = make_sandbox(tmp_path / "repo", None).repo
+    said, asked = [], []
+    h = harness.Harness(repo, say=said.append)
+    h.handle("/do fix the saddle")
+    assert any("full access" in s for s in said)
+    freedom.switch(True)
+    monkeypatch.setattr(h, "model", lambda role: ("m", "low"))
+    monkeypatch.setattr(claude, "run", lambda task, **kw: asked.append((task, kw["connect"], kw["cwd"])) or claude.Result(ok=True, text="Fixed.", session_id="s"))
+    h.handle("/do fix the saddle")
+    assert asked == [("fix the saddle", True, h.cfg.repo)] and said[-1] == "Fixed."
