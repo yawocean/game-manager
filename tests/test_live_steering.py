@@ -34,7 +34,7 @@ def test_mid_task_correction_is_acknowledged_and_invalidates_old_generation(tmp_
     app.act("send", {"session": r.meta["id"], "text": "Make a block with a blue top."})
     assert started.wait(2)
     try:
-        app.act("send", {"session": r.meta["id"], "text": "Change the top to green."})
+        app.act("send", {"session": r.meta["id"], "text": "Wait, can you change the top to green?"})
         assert any(e["kind"] == "steer" for e in r.meta["events"])
         assert len(called) == 1
     finally:
@@ -61,6 +61,11 @@ def test_status_question_does_not_cancel_the_running_generation(tmp_path, monkey
     r.send("Build a block.")
     assert started.wait(2)
     try:
+        first = r.revision
+        r.send("Which file are you editing right now?")
+        r.send("thanks")
+        r.send("What about green?")
+        assert r.revision is first and not first.cancelled.is_set()
         r.send("What's the progress?")
         assert r.busy
         assert any(e["kind"] == "progress" and "mesh checks" in e["text"] for e in r.meta["events"])

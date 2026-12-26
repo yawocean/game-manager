@@ -13,7 +13,7 @@ def root():
     return Path(os.environ.get("GM_HOME") or Path.home() / ".config" / "gm") / "quota"
 
 
-def observe(info, now=None):
+def observe(info, now=None, *, request_started_at=None):
     now = time.time() if now is None else now
     window = str(info.get("rateLimitType") or info.get("rate_limit_type") or "unknown")
     raw = info.get("utilization")
@@ -32,9 +32,16 @@ def observe(info, now=None):
         previous = data.get(window, {})
         if denied and reset is None and (previous.get("resume_at") or 0) > now:
             reset = previous["resume_at"]
-        # A final event from another in-flight request must not lift a still-active hold.
-        if previous.get("blocked") and (previous.get("resume_at") or float("inf")) > now and not denied:
-            return
+        if previous.get("blocked") and not denied:
+            known_reset = previous.get("resume_at")
+            if known_reset is not None and known_reset > now:
+                return  # respect the provider's reported reset even if an in-flight call finishes
+            if known_reset is None and not (
+                    window != "unknown" and info.get("status") == "allowed"
+                    and frac is not None and 0 <= frac < DRAIN_AT
+                    and request_started_at is not None and request_started_at > previous["measured_at"]
+            ):
+                return  # only fresh, same-window provider evidence can clear an undated hold
         data[window] = {"window": window, "utilization": frac, "resume_at": reset,
                         "blocked": denied or (frac is not None and frac >= DRAIN_AT),
                         "measured_at": now}

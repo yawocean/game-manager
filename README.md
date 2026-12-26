@@ -63,8 +63,8 @@ go to the Workflow Engineer, whose fix is verified by Python before you're asked
 
 Send a correction in the existing Yak chat. Yak acknowledges it immediately, stops the superseded
 plan and its workers, keeps their worktrees, and replans through the same Lead conversation. It
-doesn't merge superseded candidates. Ask “What's the progress?” to see the last observed worker
-action without stopping anyone. Usage and diff counts come from the Claude CLI and Git, and proof
+doesn't merge superseded candidates. Status questions and acknowledgments don’t stop the workers.
+If an update is ambiguous, use `/steer YOUR CORRECTION` to apply it explicitly. Usage and diff counts come from the Claude CLI and Git, and proof
 cards open the actual evidence packet. No handoff to Claude Desktop is needed.
 
 ### Subscription safeguard

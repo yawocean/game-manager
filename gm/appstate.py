@@ -29,6 +29,16 @@ class RepoLock:
             self.lock.release()
 
 
+# A reply must not stop a worker unless the owner actually asks to change the work.
+# Unfamiliar phrasing can always be made explicit with /steer.
+STEER_ACTION = r"add|adjust|aim|animate|build|change|create|cut|don't|edit|fix|keep|make|move|redo|remove|rename|replace|revert|save|set|skip|switch|try|use"
+STEER_CLAUSE = re.compile(
+    r"(?:^|[.!?;,]\s*)(?:(?:wait|actually|instead|please|hey)\b[ ,:]*)*"
+    r"(?:(?:can|could|would|will) you (?:please )?|(?:i want you to|let's) )?"
+    r"(?:" + STEER_ACTION + r")\b")
+ACKNOWLEDGMENT = re.compile(r"(?:thanks(?: so much)?|thank you|thx|got it|ok(?:ay)?|cool|nice|sounds good)[!.]*")
+
+
 class Runner:
     """One session: its own Harness, its own thread, its own approval queue."""
 
@@ -118,12 +128,17 @@ class Runner:
             if re.fullmatch(r"(?:/status|status|progress|what(?:'s| is) (?:the )?(?:progress|status|happening|going on)|what are you (?:doing|working on)|how(?:'s| is) it going)[?!.]*", command):
                 self.add("progress", self.progress(fresh=True))
                 return
-            if not command.startswith("/"):
+            if ACKNOWLEDGMENT.fullmatch(command):
+                self.add("progress", "Got it. I’m keeping the current task running.")
+                return
+            explicit = re.match(r"^/steer\s+(.+)", text.strip(), re.I | re.S)
+            if explicit or (not command.startswith("/") and STEER_CLAUSE.search(command)):
+                correction = explicit[1] if explicit else text
                 with self.cond:
                     old = self.revision
                     if old:
                         old.supersede()
-                        r = Revision(old.original, (*old.updates, text))
+                        r = Revision(old.original, (*old.updates, correction))
                         self.revision = r
                         self.pending = [p for p in self.pending if not isinstance(p, Revision)]
                         self.pending.insert(0, r)
@@ -135,6 +150,16 @@ class Runner:
                             claude.cancel(self.thread.ident)
                         self.cond.notify_all()
                         return
+            elif not command.startswith("/"):
+                if re.match(r"^(?:which|what|where|when|how|why|is|are|did|do|can|could)\b", command):
+                    self.add("progress", self.progress(fresh=True) +
+                             "\nI haven’t changed the task. To give a new instruction, use /steer.")
+                else:
+                    self.add("progress", "I’m keeping the task running. If that’s a correction, send it with /steer.")
+                return
+        if re.match(r"^/steer(?:\s|$)", command):
+            self.add("progress", "Use /steer followed by a correction while a task is running.")
+            return
         if self.store.front and not text.startswith("/") and not self.meta.get("parent"):
             threading.Thread(target=self.greet, args=(text,), daemon=True).start()
         else:

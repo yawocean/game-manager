@@ -73,3 +73,23 @@ def test_quota_worker_keeps_guest_and_releases_lease_before_resuming(tmp_path, m
     assert admissions == ["block/top", "block/top~1"]
     assert spawns[0] is spawns[1]
     assert quota.scheduled(tmp_path) == []
+
+
+def test_unknown_hold_only_clears_on_fresh_explicit_recovery_of_same_window():
+    now = 1_900_000_000
+    quota.observe({"rateLimitType": "seven_day", "status": "rejected"}, now)
+    allowed = {"rateLimitType": "seven_day", "status": "allowed", "utilization": .02}
+    quota.observe(allowed, now+1, request_started_at=now-1)
+    assert quota.block(now+1)["resume_at"] is None
+    quota.observe({**allowed, "rateLimitType": "five_hour"}, now+2, request_started_at=now+1)
+    assert quota.block(now+2)["resume_at"] is None
+    quota.observe(allowed, now+3, request_started_at=now+2)
+    assert not quota.block(now+3)
+
+
+def test_known_reset_is_not_cleared_early_by_a_concurrent_event():
+    now = 1_900_000_000
+    quota.observe({"rateLimitType": "seven_day", "status": "rejected", "resetsAt": now+60}, now)
+    quota.observe({"rateLimitType": "seven_day", "status": "allowed", "utilization": .02}, now+3,
+                  request_started_at=now+2)
+    assert quota.block(now+3)["resume_at"] == now+60

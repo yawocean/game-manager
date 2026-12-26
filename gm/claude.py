@@ -106,7 +106,7 @@ def run(prompt, *, cwd, model, effort, tools=(), allowed=(), schema=None, resume
                 LAST_LIMIT.update(e.get("rate_limit_info") or {})
                 limited = LAST_LIMIT.get("status") == "rejected"
                 try:
-                    quota.observe(e.get("rate_limit_info") or {})
+                    quota.observe(e.get("rate_limit_info") or {}, request_started_at=t0)
                 except (OSError, ValueError):
                     pass
             elif kind == "assistant" and on_event:
